@@ -3,6 +3,7 @@
 import { Activity, ArrowUpRight, Globe2, Layers, Moon, Radio, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTheme } from "@/components/app-providers";
+import { EclipseMark } from "@/components/eclipse-mark";
 import { LanguageSelect } from "@/components/language-picker";
 import { useI18n } from "@/lib/i18n";
 import { applyTheme, persistTheme } from "@/lib/theme";
@@ -14,13 +15,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
     <div className="auth-page">
       <header className="auth-header">
         <div className="network-brand" aria-label="umbra">
-          <img
-            src="/favicon.svg?v=umbra-eclipse-1"
-            className="eclipse-mark"
-            width={29}
-            height={29}
-            alt=""
-          />
+          <EclipseMark className="eclipse-mark" size={29} />
           <span>umbra</span>
         </div>
         <div className="auth-preferences">
@@ -57,7 +52,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
               <Radio size={23} />
             </div>
             <div className="auth-network-hub">
-              <img src="/favicon.svg?v=umbra-eclipse-1" width={82} height={82} alt="" />
+              <EclipseMark size={82} />
             </div>
             <div className="auth-network-node">
               <Layers size={23} />

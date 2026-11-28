@@ -118,12 +118,12 @@ export function RateChart({
   useTheme();
   const { t, locale } = useI18n();
   const dl = dateLocale(locale);
-  const live = cssVar("--live", "#1e7a45");
-  const amber = cssVar("--amber", "#8d7344");
-  const stone = cssVar("--stone", "#8a8478");
-  const card = cssVar("--card", "#f7f4ec");
-  const line = cssVar("--line", "#d9d2c4");
-  const ink = cssVar("--ink", "#1a1814");
+  const live = cssVar("--live", "#047857");
+  const amber = cssVar("--amber", "#b45309");
+  const stone = cssVar("--stone", "#5c687c");
+  const card = cssVar("--card", "#ffffff");
+  const line = cssVar("--line", "#e2e8f0");
+  const ink = cssVar("--ink", "#0f172a");
   const formatTick = kind === "rate" ? formatBps : formatBytes;
   const reduced = usePrefersReducedMotion();
   const [inn, out] = useMemo(() => toPairs(data, kind), [data, kind]);

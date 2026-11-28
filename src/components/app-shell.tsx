@@ -5,6 +5,7 @@ import { Activity, Layers, Radio, Settings2 } from "lucide-react";
 import { type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { QuickLauncher } from "@/components/quick-launcher";
+import { EclipseMark } from "@/components/eclipse-mark";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { getOwnerStatus, getOverview, logoutOwnerSession } from "@/lib/umbra/api";
@@ -85,13 +86,7 @@ export function AppShell({
 function Brand() {
   return (
     <Link to="/" className="network-brand" aria-label="umbra">
-      <img
-        src="/favicon.svg?v=umbra-eclipse-1"
-        className="eclipse-mark"
-        width={29}
-        height={29}
-        alt=""
-      />
+      <EclipseMark className="eclipse-mark" size={29} />
       <span>umbra</span>
     </Link>
   );
