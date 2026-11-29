@@ -2,6 +2,7 @@ package gate
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net"
 	"sync"
 	"time"
@@ -13,26 +14,36 @@ import (
 )
 
 func (s *Server) runVisitor(raw net.Conn, sess *yamux.Session, wc *wire.Conn, first wire.Envelope) {
+	ip := policy.NormalizeIP(raw.RemoteAddr().String())
 	var b struct {
 		Ticket string `json:"ticket"`
 	}
 	if err := json.Unmarshal(first.Body, &b); err != nil || b.Ticket == "" {
+		slog.Warn("visitor rejected", "ip", ip, "reason", "bad_ticket", "detail", "missing_or_malformed")
 		_ = wc.SendJSON("Dropped", map[string]string{"reason": "bad_ticket"})
 		return
 	}
 	ticketHash := TicketHash(b.Ticket)
 	t, ok := s.lookupTicket(ticketHash)
 	if !ok {
+		slog.Warn("visitor rejected", "ip", ip, "reason", "bad_ticket", "detail", "unknown_or_expired")
 		_ = wc.SendJSON("Dropped", map[string]string{"reason": "bad_ticket"})
 		return
 	}
 	m, nodeID, ok := s.mappingByID(t.MappingID)
 	if !ok || !m.Enabled || m.Mode != "visitor" {
+		detail := "not_found"
+		if ok && !m.Enabled {
+			detail = "disabled"
+		} else if ok && m.Mode != "visitor" {
+			detail = "mode_" + m.Mode
+		}
+		slog.Warn("visitor rejected", "ip", ip, "mapping", t.MappingID, "reason", "no_mapping", "detail", detail)
 		_ = wc.SendJSON("Dropped", map[string]string{"reason": "no_mapping"})
 		return
 	}
-	ip := policy.NormalizeIP(raw.RemoteAddr().String())
 	if !policy.CidrAllowed(ip, m.AllowCidrs) {
+		slog.Warn("visitor rejected", "ip", ip, "mapping", m.ID, "name", m.Name, "reason", "acl")
 		_ = wc.SendJSON("Dropped", map[string]string{"reason": "acl"})
 		return
 	}
@@ -41,6 +52,7 @@ func (s *Server) runVisitor(raw net.Conn, sess *yamux.Session, wc *wire.Conn, fi
 	online := ac != nil && ac.online && ac.sess != nil
 	s.mu.Unlock()
 	if !online {
+		slog.Warn("visitor rejected", "ip", ip, "mapping", m.ID, "name", m.Name, "node", nodeID, "reason", "offline")
 		_ = wc.SendJSON("Dropped", map[string]string{"reason": "offline"})
 		return
 	}
@@ -55,6 +67,7 @@ func (s *Server) runVisitor(raw net.Conn, sess *yamux.Session, wc *wire.Conn, fi
 	// lookupTicket and registration, in which case the kick already ran.
 	if cur, still := s.tix[ticketHash]; !still || cur.MappingID != m.ID {
 		s.mu.Unlock()
+		slog.Warn("visitor rejected", "ip", ip, "mapping", m.ID, "reason", "bad_ticket", "detail", "revoked_during_handshake")
 		_ = wc.SendJSON("Dropped", map[string]string{"reason": "bad_ticket"})
 		return
 	} else {
@@ -79,11 +92,14 @@ func (s *Server) runVisitor(raw net.Conn, sess *yamux.Session, wc *wire.Conn, fi
 		hello["udp_cookie"] = hexCookie(keys.cookie)
 	}
 	if err := wc.SendJSON("VisitOk", hello); err != nil {
+		slog.Warn("visitor send VisitOk failed", "visit", visID, "ip", ip, "mapping", m.ID, "err", err)
 		return
 	}
+	slog.Info("visitor connected", "visit", visID, "ip", ip, "mapping", m.ID, "name", m.Name, "node", nodeID, "proto", m.Proto, "udp_mode", s.udpMode, "udp_ready", keys != nil)
 	go func() {
 		for {
 			if _, err := wc.Read(); err != nil {
+				slog.Debug("visitor control closed", "visit", visID, "ip", ip, "mapping", m.ID, "err", err)
 				_ = sess.Close()
 				return
 			}
@@ -92,6 +108,7 @@ func (s *Server) runVisitor(raw net.Conn, sess *yamux.Session, wc *wire.Conn, fi
 	for {
 		st, err := sess.AcceptStream()
 		if err != nil {
+			slog.Info("visitor disconnected", "visit", visID, "ip", ip, "mapping", m.ID, "err", err)
 			return
 		}
 		go s.handleVisitStream(st, m, nodeID, ip, portOf(raw.RemoteAddr()))
@@ -106,15 +123,18 @@ func (s *Server) handleVisitStream(st net.Conn, m wire.Mapping, nodeID, visIP st
 	_ = st.SetDeadline(time.Now().Add(8 * time.Second))
 	o, err := wire.ReadOpen(st)
 	if err != nil {
+		slog.Warn("visitor stream open read failed", "mapping", m.ID, "ip", visIP, "err", err)
 		return
 	}
 	_ = st.SetDeadline(time.Time{})
 	if o.MappingID != "" && o.MappingID != m.ID {
+		slog.Warn("visitor stream mapping mismatch", "want", m.ID, "got", o.MappingID, "ip", visIP)
 		return
 	}
 	o.MappingID = m.ID
 	o.Via = "visitor"
 	if o.Proto != "" && o.Proto != m.Proto {
+		slog.Warn("visitor stream proto mismatch", "mapping", m.ID, "want", m.Proto, "got", o.Proto, "ip", visIP)
 		return
 	}
 	o.Proto = m.Proto
@@ -122,10 +142,12 @@ func (s *Server) handleVisitStream(st net.Conn, m wire.Mapping, nodeID, visIP st
 	e := s.ent[m.ID]
 	s.mu.Unlock()
 	if e == nil {
+		slog.Warn("visitor stream entry missing", "mapping", m.ID, "ip", visIP)
 		return
 	}
 	if o.Proto == "udp" || m.Proto == "udp" {
 		if s.udpMode == UDPRequired {
+			slog.Warn("visitor udp yamux stream rejected", "mapping", m.ID, "ip", visIP, "reason", "udp_uplane_required")
 			return
 		}
 		s.bridgeUDP(e, nodeID, st, o)
@@ -145,6 +167,7 @@ func (s *Server) handleVisitStream(st net.Conn, m wire.Mapping, nodeID, visIP st
 func (s *Server) bridgeUDP(e *entry, nodeID string, peer net.Conn, o wire.StreamOpen) {
 	st, e2, err := s.openToNode(nodeID, o)
 	if err != nil {
+		slog.Warn("visitor udp open to node failed", "mapping", o.MappingID, "node", nodeID, "err", err)
 		return
 	}
 	if e2 != nil {

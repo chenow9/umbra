@@ -7,10 +7,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
+	"runtime"
 	"strings"
 
 	"umbra/internal/node"
+	"umbra/internal/obs"
 	"umbra/internal/retry"
 	"umbra/internal/tlscfg"
 )
@@ -18,10 +21,12 @@ import (
 type config struct {
 	server  string
 	token   string
+	caFile  string
 	tlsConf *tls.Config
 }
 
 func main() {
+	obs.InitText()
 	cfg, err := loadConfig()
 	if err != nil {
 		log.Fatal(err)
@@ -62,24 +67,40 @@ func loadConfig() (config, error) {
 		}
 		c, err := tlscfg.Client(*caFile)
 		if err != nil {
-			return config{}, err
+			return config{}, fmt.Errorf("load --tls-ca %s: %w", *caFile, err)
 		}
 		tlsConf = c
 	}
-	return config{server: *server, token: *token, tlsConf: tlsConf}, nil
+	return config{server: *server, token: *token, caFile: *caFile, tlsConf: tlsConf}, nil
 }
 
 func run(ctx context.Context, cfg config) error {
+	slog.Info("umbra-node starting",
+		"server", cfg.server,
+		"tls", cfg.tlsConf != nil,
+		"ca", cfg.caFile,
+		"version", node.Version,
+		"os", runtime.GOOS,
+		"arch", runtime.GOARCH,
+	)
 	backoff := retry.Initial
 	for {
-		if err := node.RunContext(ctx, cfg.server, cfg.token, cfg.tlsConf); err != nil {
+		connected := false
+		err := node.RunContextWithReady(ctx, cfg.server, cfg.token, cfg.tlsConf, func() {
+			connected = true
+		})
+		if connected {
+			backoff = retry.Initial
+		}
+		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
 			if errors.Is(err, node.ErrRevoked) {
+				slog.Error("node credential revoked; stopping", "server", cfg.server)
 				return err
 			}
-			log.Printf("node: %v — retry in ~%s", err, backoff)
+			slog.Warn("node session ended; retrying", "server", cfg.server, "err", err, "retry_in", backoff.String())
 			if !retry.Sleep(ctx, backoff) {
 				return nil
 			}

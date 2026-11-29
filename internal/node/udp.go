@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net"
 	"strconv"
 	"sync"
@@ -62,13 +63,16 @@ func (rt *session) runUDP(cookieHex, mode string) {
 	out, in := &uplane.Writer{Key: c2s}, &uplane.Opener{Key: s2c}
 	uaddr, err := net.ResolveUDPAddr("udp", rt.server)
 	if err != nil {
+		slog.Warn("udp data plane resolve failed", "node", rt.id, "server", rt.server, "err", err)
 		return
 	}
 	uc, err := net.DialUDP("udp", nil, uaddr)
 	if err != nil {
+		slog.Warn("udp data plane dial failed", "node", rt.id, "server", rt.server, "err", err)
 		return
 	}
 	if err := netutil.SetUDPReadBuffer(uc); err != nil {
+		slog.Warn("udp data plane buffer setup failed", "node", rt.id, "server", rt.server, "err", err)
 		_ = uc.Close()
 		return
 	}
@@ -79,10 +83,14 @@ func (rt *session) runUDP(cookieHex, mode string) {
 	}()
 	if err := waitBindAck(uc, out, in, rt.id, cookie); err != nil {
 		if mode == "required" || mode == "uplane-required" || mode == "uplane" {
+			slog.Warn("udp data plane bind failed (udp_mode=required; closing control session)", "node", rt.id, "server", rt.server, "err", err)
 			_ = rt.raw.Close()
+		} else {
+			slog.Warn("udp data plane bind failed (UDP will fall back to yamux)", "node", rt.id, "server", rt.server, "err", err)
 		}
 		return
 	}
+	slog.Info("udp data plane ready", "node", rt.id, "server", rt.server)
 	_ = sendConfirm(uc, out, rt.id, cookie)
 	tick := time.NewTicker(udpConfirmEvery())
 	defer tick.Stop()

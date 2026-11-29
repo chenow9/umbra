@@ -257,6 +257,7 @@ type Server struct {
 	udpPlane  udpPlaneCounters
 	hsQuota   *ipQuota
 	sessQuota *ipQuota
+	hsLog     hsLogLimiter
 	splices   atomic.Int32
 	draining  atomic.Bool
 	acked     map[string]int64
@@ -458,11 +459,85 @@ func (s *Server) releaseSess(ip string)       { s.sessQuota.release(ip) }
 func (s *Server) handshakeHeld(ip string) int { return s.hsQuota.held(ip) }
 func (s *Server) sessionHeld(ip string) int   { return s.sessQuota.held(ip) }
 
+const (
+	hsLogInterval = 5 * time.Second
+	hsLogMaxKeys  = 2048
+)
+
+type hsLogEntry struct {
+	last       time.Time
+	suppressed int
+}
+
+type hsLogLimiter struct {
+	mu   sync.Mutex
+	seen map[string]*hsLogEntry
+}
+
+func (l *hsLogLimiter) allow(key string) (bool, int) {
+	if l == nil {
+		return true, 0
+	}
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.seen == nil {
+		l.seen = map[string]*hsLogEntry{}
+	}
+	if ent, ok := l.seen[key]; ok {
+		if now.Sub(ent.last) < hsLogInterval {
+			ent.suppressed++
+			return false, 0
+		}
+		sup := ent.suppressed
+		ent.last = now
+		ent.suppressed = 0
+		return true, sup
+	}
+	if len(l.seen) >= hsLogMaxKeys {
+		for k, ent := range l.seen {
+			if now.Sub(ent.last) >= hsLogInterval {
+				delete(l.seen, k)
+			}
+		}
+		if len(l.seen) >= hsLogMaxKeys {
+			clear(l.seen)
+		}
+	}
+	l.seen[key] = &hsLogEntry{last: now}
+	return true, 0
+}
+
+func (s *Server) logHandshakeWarn(ip, stage, reason string, err error, extra ...any) {
+	ok, suppressed := s.hsLog.allow(ip + "|" + stage + "|" + reason)
+	if !ok {
+		return
+	}
+	args := []any{"ip", ip, "stage", stage}
+	if reason != "" {
+		args = append(args, "reason", reason)
+	}
+	if err != nil {
+		args = append(args, "err", err)
+	}
+	if suppressed > 0 {
+		args = append(args, "suppressed", suppressed)
+	}
+	args = append(args, extra...)
+	slog.Warn("control handshake failed", args...)
+}
+
 func (s *Server) handleConn(raw net.Conn) {
 	defer raw.Close()
 	ip := policy.NormalizeIP(raw.RemoteAddr().String())
 	if !s.admitHS(ip) {
-		slog.Info("handshake rejected", "ip", ip, "reason", "quota")
+		if ok, sup := s.hsLog.allow(ip + "|quota"); ok {
+			if sup > 0 {
+				slog.Info("handshake rejected", "ip", ip, "reason", "quota", "suppressed", sup)
+			} else {
+				slog.Info("handshake rejected", "ip", ip, "reason", "quota")
+			}
+		}
 		return
 	}
 	hsHeld := true
@@ -476,6 +551,7 @@ func (s *Server) handleConn(raw net.Conn) {
 	if s.tls != nil {
 		tc := tls.Server(raw, s.tls.Clone())
 		if err := tc.Handshake(); err != nil {
+			s.logHandshakeWarn(ip, "tls", "handshake_error", err)
 			return
 		}
 		raw = tc
@@ -483,6 +559,7 @@ func (s *Server) handleConn(raw net.Conn) {
 	}
 	kind, cred, err := preface.Read(raw)
 	if err != nil {
+		s.logHandshakeWarn(ip, "preface", "read_error", err, "tls_enabled", s.tls != nil)
 		return
 	}
 	var enrollID, enrollHash string
@@ -490,38 +567,45 @@ func (s *Server) handleConn(raw net.Conn) {
 	case preface.KindNode:
 		id, h, ok := s.lookupCred(cred)
 		if !ok {
+			s.logHandshakeWarn(ip, "auth", "invalid_or_expired_node_token", nil, "kind", "node")
 			return
 		}
 		enrollID, enrollHash = id, h
 	case preface.KindVisit:
 		if _, ok := s.lookupTicket(TicketHash(cred)); !ok {
+			s.logHandshakeWarn(ip, "auth", "invalid_or_expired_visit_ticket", nil, "kind", "visit")
 			return
 		}
 	default:
+		s.logHandshakeWarn(ip, "preface", "unknown_kind", nil, "kind", kind)
 		return
 	}
 	s.releaseHS(ip)
 	hsHeld = false
 
 	if !s.admitSess(ip) {
+		s.logHandshakeWarn(ip, "session", "session_quota", nil, "node", enrollID)
 		return
 	}
 	defer s.releaseSess(ip)
 
 	sess, err := yamux.Server(raw, muxcfg.Config())
 	if err != nil {
+		s.logHandshakeWarn(ip, "yamux", "init_error", err, "node", enrollID)
 		return
 	}
 	defer sess.Close()
 	_ = raw.SetDeadline(deadline)
 	ctrl, err := sess.AcceptStream()
 	if err != nil {
+		s.logHandshakeWarn(ip, "yamux", "accept_stream_error", err, "node", enrollID)
 		return
 	}
 	wc := wire.NewConn(ctrl)
 	_ = ctrl.SetDeadline(deadline)
 	env, err := wc.Read()
 	if err != nil {
+		s.logHandshakeWarn(ip, "first_frame", "read_error", err, "node", enrollID)
 		return
 	}
 	_ = ctrl.SetDeadline(time.Time{})
@@ -532,14 +616,16 @@ func (s *Server) handleConn(raw net.Conn) {
 	case "Visit":
 		s.runVisitor(raw, sess, wc, env)
 	default:
+		s.logHandshakeWarn(ip, "first_frame", "unexpected_type", nil, "type", env.Type, "node", enrollID)
 		_ = wc.SendJSON("Dropped", map[string]string{"reason": "bad_hello"})
 	}
 }
 
 func (s *Server) runNode(raw net.Conn, sess *yamux.Session, wc *wire.Conn, first wire.Envelope, nodeID, credHash string) {
+	ip := policy.NormalizeIP(raw.RemoteAddr().String())
 	var ac *nodeConn
 	if err := s.onJSON(raw, sess, wc, &ac, first, nodeID, credHash); err != nil {
-		log.Printf("node json: %v", err)
+		slog.Warn("node enroll failed", "node", nodeID, "ip", ip, "err", err)
 		return
 	}
 	var nmsg int
@@ -547,6 +633,7 @@ func (s *Server) runNode(raw net.Conn, sess *yamux.Session, wc *wire.Conn, first
 	for {
 		env, err := wc.Read()
 		if err != nil {
+			slog.Info("node disconnected", "node", nodeID, "ip", ip, "err", err)
 			if ac != nil {
 				s.offline(ac)
 			}
@@ -562,7 +649,7 @@ func (s *Server) runNode(raw net.Conn, sess *yamux.Session, wc *wire.Conn, first
 			continue
 		}
 		if err := s.onJSON(raw, sess, wc, &ac, env, nodeID, credHash); err != nil {
-			log.Printf("node json: %v", err)
+			slog.Warn("node control error", "node", nodeID, "ip", ip, "type", env.Type, "err", err)
 			if ac != nil {
 				s.offline(ac)
 			}
@@ -599,7 +686,9 @@ func (s *Server) onJSON(raw net.Conn, sess *yamux.Session, wc *wire.Conn, ac **n
 			return fmt.Errorf("credential rejected at enroll")
 		}
 		sessn.id = id
+		replaced := false
 		if old := s.nodes[id]; old != nil && old != sessn {
+			replaced = true
 			old.online = false
 			s.clearNodeUDP(old)
 			if old.sess != nil && old.sess != sess {
@@ -609,6 +698,7 @@ func (s *Server) onJSON(raw net.Conn, sess *yamux.Session, wc *wire.Conn, ac **n
 		s.nodes[id] = sessn
 		s.mu.Unlock()
 		*ac = sessn
+		slog.Info("node enrolled", "node", id, "ip", sessn.addr, "os", b.OS, "arch", b.Arch, "version", b.Version, "replaced_existing", replaced)
 		s.noteFrame(id, "c2s", "Enroll", env.Body)
 		s.noteAudit("node.enroll", id, policy.NormalizeIP(raw.RemoteAddr().String()))
 		return wc.SendJSON("EnrollOk", map[string]string{"node_id": id})
@@ -649,6 +739,7 @@ func (s *Server) onJSON(raw net.Conn, sess *yamux.Session, wc *wire.Conn, ac **n
 			hello["udp_cookie"] = hexCookie(keys.cookie)
 		}
 		s.noteFrame(id, "s2c", "HelloOk", nil)
+		slog.Info("node online", "node", id, "ip", cur.addr, "mappings", len(maps), "udp_mode", s.udpMode, "udp_ready", hello["udp_cookie"] != nil)
 		return wc.SendJSON("HelloOk", hello)
 	case "MappingAck":
 		var b struct {
@@ -1469,6 +1560,9 @@ func (s *Server) handleTCP(e *entry, c net.Conn, via string) {
 	ip := policy.NormalizeIP(c.RemoteAddr().String())
 	if spec.Mode == "spa" && !s.granted(spec.ID, ip) {
 		e.noteTCPDrop("spa")
+		if e.tcpLogOK() {
+			slog.Info("spa drop", "mapping", spec.ID, "ip", ip)
+		}
 		_ = c.Close()
 		return
 	}
@@ -1494,6 +1588,9 @@ func (s *Server) handleTCP(e *entry, c net.Conn, via string) {
 	defer e.release()
 	if !s.reserveSplice() {
 		e.noteTCPDrop("splice")
+		if e.tcpLogOK() {
+			slog.Info("splice quota drop", "mapping", spec.ID, "ip", ip)
+		}
 		_ = c.Close()
 		return
 	}
@@ -1507,6 +1604,9 @@ func (s *Server) handleTCP(e *entry, c net.Conn, via string) {
 	s.mu.Unlock()
 	if sess == nil {
 		e.noteTCPDrop("offline")
+		if e.tcpLogOK() {
+			slog.Info("node offline drop", "mapping", spec.ID, "node", spec.nodeID, "ip", ip)
+		}
 		_ = c.Close()
 		return
 	}

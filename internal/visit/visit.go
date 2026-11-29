@@ -3,8 +3,10 @@ package visit
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
-	"log"
+	"io"
+	"log/slog"
 	"net"
 	"strings"
 	"sync"
@@ -67,7 +69,7 @@ func Run(ctx context.Context, cfg Config) error {
 			backoff = retry.Initial
 		}
 		if err != nil {
-			log.Printf("visit: %v — retry in ~%s", err, backoff)
+			slog.Warn("visit session ended; retrying", "server", cfg.Server, "err", err, "retry_in", backoff.String())
 		}
 		if !retry.Sleep(ctx, backoff) {
 			return nil
@@ -88,44 +90,48 @@ func retryableVisit(err error) bool {
 }
 
 func dialAndServe(ctx context.Context, cfg Config, bind *localBind, served *bool) error {
+	slog.Debug("visitor dialing gateway", "server", cfg.Server, "tls", cfg.TLS != nil)
 	d := net.Dialer{Timeout: 8 * time.Second}
-	raw, err := d.Dial("tcp", cfg.Server)
+	raw, err := d.DialContext(ctx, "tcp", cfg.Server)
 	if err != nil {
-		return err
+		return fmt.Errorf("dial tcp %s: %w", cfg.Server, err)
 	}
 	_ = raw.SetDeadline(time.Now().Add(8 * time.Second))
 	if cfg.TLS != nil {
 		tc := tls.Client(raw, cfg.TLS)
 		if err := tc.Handshake(); err != nil {
 			_ = raw.Close()
-			return err
+			return fmt.Errorf("tls handshake %s (check --tls-ca or server TLS mode): %w", cfg.Server, err)
 		}
 		raw = tc
 	}
 	if err := preface.Write(raw, preface.KindVisit, cfg.Ticket); err != nil {
 		_ = raw.Close()
-		return err
+		return fmt.Errorf("write preface %s: %w", cfg.Server, err)
 	}
 	_ = raw.SetDeadline(time.Time{})
 	defer raw.Close()
 
 	sess, err := yamux.Client(raw, muxcfg.Config())
 	if err != nil {
-		return err
+		return fmt.Errorf("yamux init %s: %w", cfg.Server, err)
 	}
 	defer sess.Close()
 
 	ctrl, err := sess.OpenStream()
 	if err != nil {
-		return err
+		return fmt.Errorf("open control stream %s: %w", cfg.Server, err)
 	}
 	wc := wire.NewConn(ctrl)
 	if err := wc.SendJSON("Visit", map[string]string{"ticket": cfg.Ticket}); err != nil {
-		return err
+		return fmt.Errorf("send Visit %s: %w", cfg.Server, err)
 	}
 	env, err := wc.Read()
 	if err != nil {
-		return err
+		if errors.Is(err, io.EOF) {
+			return fmt.Errorf("read VisitOk (server closed connection — check ticket validity/expiry or TLS/--plain mismatch): %w", err)
+		}
+		return fmt.Errorf("read VisitOk: %w", err)
 	}
 	if env.Type == "Dropped" {
 		reason, _ := wire.Decode[struct {
@@ -134,21 +140,30 @@ func dialAndServe(ctx context.Context, cfg Config, bind *localBind, served *bool
 		return fmt.Errorf("visit rejected: %s", reason.Reason)
 	}
 	if env.Type != "VisitOk" {
-		return fmt.Errorf("unexpected %s", env.Type)
+		return fmt.Errorf("unexpected control frame %s", env.Type)
 	}
 	ok, err := wire.Decode[struct {
 		MappingID string `json:"mapping_id"`
 		Proto     string `json:"proto"`
+		Name      string `json:"name"`
 		VisitID   string `json:"visit_id"`
 		UDPCookie string `json:"udp_cookie"`
 		UDPMode   string `json:"udp_mode"`
 	}](env.Body)
 	if err != nil {
-		return err
+		return fmt.Errorf("decode VisitOk: %w", err)
 	}
 	if err := ensureBind(cfg, ok.Proto, bind); err != nil {
-		return err
+		return fmt.Errorf("bind local %s (%s): %w", cfg.Local, ok.Proto, err)
 	}
+	slog.Info("visitor connected",
+		"server", cfg.Server,
+		"mapping", ok.MappingID,
+		"name", ok.Name,
+		"proto", ok.Proto,
+		"visit", ok.VisitID,
+		"udp_mode", ok.UDPMode,
+	)
 	if served != nil {
 		*served = true
 	}
@@ -172,8 +187,9 @@ func dialAndServe(ctx context.Context, cfg Config, bind *localBind, served *bool
 				return nil
 			}
 			if required {
-				return err
+				return fmt.Errorf("udp data plane (required): %w", err)
 			}
+			slog.Warn("udp data plane failed; falling back to yamux", "server", cfg.Server, "mapping", ok.MappingID, "err", err)
 			return serveUDP(sessCtx, sess, bind.pc, ok.MappingID)
 		}
 		return serveUDP(sessCtx, sess, bind.pc, ok.MappingID)
@@ -258,12 +274,14 @@ func serveTCP(ctx context.Context, sess *yamux.Session, ln net.Listener, mapping
 			defer c.Close()
 			st, err := sess.OpenStream()
 			if err != nil {
+				slog.Warn("visitor open stream failed", "mapping", mappingID, "peer", c.RemoteAddr().String(), "err", err)
 				return
 			}
 			ip, port := peerOf(c.RemoteAddr())
 			if err := wire.WriteOpen(st, wire.StreamOpen{
 				MappingID: mappingID, Proto: "tcp", PeerIP: ip, PeerPort: port, Via: "visitor",
 			}); err != nil {
+				slog.Warn("visitor write stream open failed", "mapping", mappingID, "peer", c.RemoteAddr().String(), "err", err)
 				_ = st.Close()
 				return
 			}

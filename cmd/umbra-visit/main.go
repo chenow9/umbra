@@ -5,14 +5,17 @@ import (
 	"crypto/tls"
 	"flag"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 
+	"umbra/internal/obs"
 	"umbra/internal/tlscfg"
 	"umbra/internal/visit"
 )
 
 func main() {
+	obs.InitText()
 	server := flag.String("server", env("UMBRA_SERVER", "127.0.0.1:4400"), "入口控制通道")
 	ticket := flag.String("ticket", os.Getenv("UMBRA_TICKET"), "访客票据")
 	local := flag.String("local", env("UMBRA_LOCAL", "127.0.0.1:2222"), "本机 L4 监听 host:port")
@@ -29,10 +32,11 @@ func main() {
 		}
 		c, err := tlscfg.Client(*caFile)
 		if err != nil {
-			log.Fatal(err)
+			log.Fatalf("load --tls-ca %s: %v", *caFile, err)
 		}
 		tlsConf = c
 	}
+	slog.Info("umbra-visit starting", "server", *server, "local", *local, "tls", tlsConf != nil, "ca", *caFile)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	err := visit.Run(ctx, visit.Config{
@@ -41,7 +45,7 @@ func main() {
 		Local:  *local,
 		TLS:    tlsConf,
 		OnListen: func(network, addr string) {
-			log.Printf("umbra-visit %s %s → %s (ticket L4)", network, addr, *server)
+			slog.Info("umbra-visit listening", "network", network, "local", addr, "server", *server)
 		},
 	})
 	if err != nil && ctx.Err() == nil {
