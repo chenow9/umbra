@@ -119,9 +119,13 @@ func (c *Console) nodeView(a *nodeRec, live map[string]gateNode, stats map[strin
 	if st == "online" && last == "" {
 		last = rfc3339(time.Now())
 	}
-	return map[string]any{
+	tags := make([]string, len(a.Tags))
+	copy(tags, a.Tags)
+	out := map[string]any{
 		"id": a.ID, "name": a.Name, "comment": a.Comment, "status": st,
-		"addr": addr, "version": ver, "os": os, "arch": arch,
+		"tags": tags,
+		"addr": addr, "version": ver, "expectedVersion": c.Gate.GateVersion(),
+		"os": os, "arch": arch,
 		"lastSeen": last, "enabled": a.Enabled && a.Status != "revoked",
 		"createdAt":      rfc3339(a.Created),
 		"tokenExpiresAt": rfc3339(a.TokenUntil),
@@ -129,6 +133,12 @@ func (c *Console) nodeView(a *nodeRec, live map[string]gateNode, stats map[strin
 		"mappingCount":   n, "bytesIn": in, "bytesOut": outB,
 		"bpsIn": int64(bpsIn), "bpsOut": int64(bpsOut),
 	}
+	if st != "online" {
+		if d, ok := c.Gate.NodeLastDiag(a.ID); ok {
+			out["lastDiag"] = d
+		}
+	}
+	return out
 }
 
 func (c *Console) mappingView(m *mapRec, live map[string]gateNode, stats map[string]gate.MapStat) map[string]any {
@@ -327,6 +337,7 @@ func (c *Console) overviewView(live map[string]gateNode, stats map[string]gate.M
 		"bpsIn": int64(bpsIn), "bpsOut": int64(bpsOut),
 		"recentAudit": recent,
 		"alerts":      c.alertsLocked(live, stats),
+		"gateVersion": c.Gate.GateVersion(),
 	}
 }
 

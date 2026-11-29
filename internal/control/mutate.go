@@ -14,14 +14,24 @@ import (
 func (c *Console) patchNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var b struct {
-		Name        *string `json:"name"`
-		Comment     *string `json:"comment"`
-		OS          *string `json:"os"`
-		Arch        *string `json:"arch"`
-		NeverExpire *bool   `json:"neverExpire"`
+		Name        *string   `json:"name"`
+		Comment     *string   `json:"comment"`
+		OS          *string   `json:"os"`
+		Arch        *string   `json:"arch"`
+		Tags        *[]string `json:"tags"`
+		NeverExpire *bool     `json:"neverExpire"`
 	}
 	if !jsonBody(w, r, &b) {
 		return
+	}
+	var nextTags []string
+	if b.Tags != nil {
+		var err error
+		nextTags, err = normalizeNodeTags(*b.Tags)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 	}
 	c.mu.Lock()
 	a := c.nodes[id]
@@ -31,6 +41,7 @@ func (c *Console) patchNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prevName, prevComment, prevOS, prevArch := a.Name, a.Comment, a.OS, a.Arch
+	prevTags := a.Tags
 	prevNoExpiry, prevUntil := a.TokenNoExpiry, a.TokenUntil
 	rehash := false
 	if b.Name != nil {
@@ -51,6 +62,9 @@ func (c *Console) patchNode(w http.ResponseWriter, r *http.Request) {
 	if b.Arch != nil {
 		a.Arch = strings.TrimSpace(*b.Arch)
 	}
+	if b.Tags != nil {
+		a.Tags = nextTags
+	}
 	if b.NeverExpire != nil && *b.NeverExpire != a.TokenNoExpiry {
 		a.TokenNoExpiry = *b.NeverExpire
 		a.TokenUntil = lifetimeUntil(a.TokenNoExpiry)
@@ -58,7 +72,7 @@ func (c *Console) patchNode(w http.ResponseWriter, r *http.Request) {
 	}
 	c.logAudit("node.update", id, a.Name)
 	if err := c.save(); err != nil {
-		a.Name, a.Comment, a.OS, a.Arch = prevName, prevComment, prevOS, prevArch
+		a.Name, a.Comment, a.OS, a.Arch, a.Tags = prevName, prevComment, prevOS, prevArch, prevTags
 		a.TokenNoExpiry, a.TokenUntil = prevNoExpiry, prevUntil
 		c.mu.Unlock()
 		persistFail(w)

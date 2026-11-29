@@ -23,7 +23,7 @@ import (
 	"umbra/internal/xfer"
 )
 
-const Version = "0.1.2"
+const Version = "1.0.0"
 
 var ErrRevoked = fmt.Errorf("credential revoked")
 

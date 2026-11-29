@@ -79,6 +79,7 @@ func (c *Console) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/audit", c.need(c.getAudit))
 	mux.HandleFunc("GET /v1/frames", c.need(c.getFrames))
 	mux.HandleFunc("GET /v1/traffic", c.need(c.getTraffic))
+	mux.HandleFunc("GET /v1/diagnostics", c.need(c.getDiagnostics))
 	mux.HandleFunc("POST /v1/demo", c.need(c.postDemo))
 	mux.HandleFunc("POST /v1/export", c.need(c.postExport))
 	mux.HandleFunc("POST /v1/import/preview", c.need(c.postImportPreview))
@@ -801,19 +802,36 @@ func (c *Console) getNodes(w http.ResponseWriter, r *http.Request) {
 	defer c.mu.Unlock()
 	c.touchOnlineLocked(live, time.Now())
 	c.absorbAllLocked(stats)
-	views := filterNodeViews(c.nodeViews(live, stats), q.Get("q"), q.Get("status"), q.Get("os"))
+	views := filterNodeViews(c.nodeViews(live, stats), q.Get("q"), q.Get("status"), q.Get("os"), q.Get("tag"))
 	writeList(w, views, page, size, paged)
+}
+
+func (c *Console) getDiagnostics(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := atoiDefault(q.Get("limit"), 20)
+	nodeID := strings.TrimSpace(q.Get("nodeId"))
+	events := c.Gate.RecentDiag(limit, nodeID)
+	writeJSON(w, map[string]any{
+		"gateVersion": c.Gate.GateVersion(),
+		"events":      events,
+	})
 }
 
 func (c *Console) postNode(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Name, Comment, OS, Arch string
-		NeverExpire             bool `json:"neverExpire"`
+		Tags                    []string `json:"tags"`
+		NeverExpire             bool     `json:"neverExpire"`
 	}
 	if !jsonBody(w, r, &b) {
 		return
 	}
 	if err := checkNodeIdentity(b.Name, b.Comment); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	tags, err := normalizeNodeTags(b.Tags)
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
@@ -831,7 +849,7 @@ func (c *Console) postNode(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	rec := &nodeRec{
 		ID: id, Name: strings.TrimSpace(b.Name), Comment: strings.TrimSpace(b.Comment),
-		OS: b.OS, Arch: b.Arch, TokenHash: hash, TokenUntil: until, TokenNoExpiry: b.NeverExpire,
+		OS: b.OS, Arch: b.Arch, Tags: tags, TokenHash: hash, TokenUntil: until, TokenNoExpiry: b.NeverExpire,
 		Status: "offline", Enabled: true, Created: time.Now(),
 		revealed: plain,
 	}

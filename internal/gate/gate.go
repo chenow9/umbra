@@ -30,6 +30,7 @@ import (
 )
 
 const (
+	gateVersion       = "1.0.0"
 	maxHandshake      = 64
 	maxHandshakePerIP = 16
 	maxSessions       = 1024
@@ -258,6 +259,7 @@ type Server struct {
 	hsQuota   *ipQuota
 	sessQuota *ipQuota
 	hsLog     hsLogLimiter
+	diag      diagStore
 	splices   atomic.Int32
 	draining  atomic.Bool
 	acked     map[string]int64
@@ -513,6 +515,27 @@ func (s *Server) logHandshakeWarn(ip, stage, reason string, err error, extra ...
 	if !ok {
 		return
 	}
+	nodeID := ""
+	for i := 0; i+1 < len(extra); i += 2 {
+		if k, ok := extra[i].(string); ok && k == "node" {
+			if v, ok := extra[i+1].(string); ok {
+				nodeID = v
+			}
+		}
+	}
+	detail := ""
+	if err != nil {
+		detail = err.Error()
+	}
+	s.diag.record(DiagEvent{
+		Time:   time.Now().UTC(),
+		IP:     ip,
+		NodeID: nodeID,
+		Kind:   "handshake",
+		Stage:  stage,
+		Reason: reason,
+		Detail: detail,
+	})
 	args := []any{"ip", ip, "stage", stage}
 	if reason != "" {
 		args = append(args, "reason", reason)
@@ -613,6 +636,12 @@ func (s *Server) handleConn(raw net.Conn) {
 	switch env.Type {
 	case "Enroll":
 		s.runNode(raw, sess, wc, env, enrollID, enrollHash)
+	case "Doctor":
+		if enrollID == "" {
+			_ = wc.SendJSON("Dropped", map[string]string{"reason": "bad_hello"})
+			return
+		}
+		_ = wc.SendJSON("DoctorOk", map[string]string{"node_id": enrollID, "version": gateVersion})
 	case "Visit":
 		s.runVisitor(raw, sess, wc, env)
 	default:
@@ -626,6 +655,15 @@ func (s *Server) runNode(raw net.Conn, sess *yamux.Session, wc *wire.Conn, first
 	var ac *nodeConn
 	if err := s.onJSON(raw, sess, wc, &ac, first, nodeID, credHash); err != nil {
 		slog.Warn("node enroll failed", "node", nodeID, "ip", ip, "err", err)
+		s.diag.record(DiagEvent{
+			Time:   time.Now().UTC(),
+			IP:     ip,
+			NodeID: nodeID,
+			Kind:   "handshake",
+			Stage:  "enroll",
+			Reason: "enroll_error",
+			Detail: err.Error(),
+		})
 		return
 	}
 	var nmsg int
@@ -634,6 +672,15 @@ func (s *Server) runNode(raw net.Conn, sess *yamux.Session, wc *wire.Conn, first
 		env, err := wc.Read()
 		if err != nil {
 			slog.Info("node disconnected", "node", nodeID, "ip", ip, "err", err)
+			s.diag.record(DiagEvent{
+				Time:   time.Now().UTC(),
+				IP:     ip,
+				NodeID: nodeID,
+				Kind:   "disconnect",
+				Stage:  "runtime",
+				Reason: classifyDisconnectReason(err),
+				Detail: err.Error(),
+			})
 			if ac != nil {
 				s.offline(ac)
 			}
@@ -650,6 +697,15 @@ func (s *Server) runNode(raw net.Conn, sess *yamux.Session, wc *wire.Conn, first
 		}
 		if err := s.onJSON(raw, sess, wc, &ac, env, nodeID, credHash); err != nil {
 			slog.Warn("node control error", "node", nodeID, "ip", ip, "type", env.Type, "err", err)
+			s.diag.record(DiagEvent{
+				Time:   time.Now().UTC(),
+				IP:     ip,
+				NodeID: nodeID,
+				Kind:   "disconnect",
+				Stage:  "control",
+				Reason: "control_error",
+				Detail: err.Error(),
+			})
 			if ac != nil {
 				s.offline(ac)
 			}

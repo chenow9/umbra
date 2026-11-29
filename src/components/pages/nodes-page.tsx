@@ -3,13 +3,15 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowRight, Radio } from "lucide-react";
+import { AlertTriangle, ArrowRight, Radio, Tag, X } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { StatusDot } from "@/components/status-dot";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { ActionMenu } from "@/components/ui/menu";
 import { SearchInput } from "@/components/ui/search-input";
 import { DirectorySkeleton } from "@/components/ui/skeleton";
@@ -33,6 +35,7 @@ import {
   createNode,
   deleteNode,
   disconnectNode,
+  getDiagnostics,
   queryNodes,
   listNodes,
   listMappings,
@@ -40,6 +43,7 @@ import {
   revokeNode,
   updateNode,
 } from "@/lib/umbra/api";
+import { describeDiagEvent } from "@/lib/umbra/diag";
 import { emptyPage, nodeFacets, PAGE_SIZE, type NodeFacets } from "@/lib/umbra/page";
 import { serviceSummary } from "@/lib/umbra/service";
 import { validNodeName } from "@/lib/umbra/validate";
@@ -47,7 +51,15 @@ import { cn } from "@/lib/utils";
 import { Pager } from "@/components/ui/pager";
 import { formatBytes, formatBps, formatRelative } from "@/lib/umbra/format";
 import type { Node } from "@/lib/umbra/types";
-import { ARCHS, PLATFORMS, platformLabel, type Arch, type Platform } from "@/lib/umbra/units";
+import {
+  ARCHS,
+  PLATFORMS,
+  nodeDoctorCmd,
+  nodeUninstallCmd,
+  platformLabel,
+  type Arch,
+  type Platform,
+} from "@/lib/umbra/units";
 
 type Editor = { mode: "create" } | { mode: "edit"; node: Node };
 type TransferMode = "export" | "import" | null;
@@ -61,10 +73,12 @@ export function NodesPage() {
   const debouncedQ = useDebouncedValue(q, 220);
   const effectiveQ = q.trim() === "" ? "" : debouncedQ.trim();
   const [status, setStatus] = useState("all");
+  const [tag, setTag] = useState("");
   const [page, setPage] = useState(1);
   const query = {
     q: effectiveQ || undefined,
     status: status === "all" ? undefined : status,
+    tag: tag || undefined,
     page,
     size: PAGE_SIZE,
   };
@@ -75,7 +89,8 @@ export function NodesPage() {
   });
   const catalog = useQuery({ queryKey: ["umbra", "nodes"], queryFn: listNodes });
   const services = useQuery({ queryKey: ["umbra", "mappings"], queryFn: listMappings });
-  const facets = nodeFacets(catalog.data ?? [], { q, status });
+  const facets = nodeFacets(catalog.data ?? [], { q, status, tag: tag || undefined });
+  const allFleetTags = facets.tags.map((item) => item.value);
   const [editor, setEditor] = useState<Editor | null>(null);
   useEffect(() => {
     if (!search.edit || !catalog.data) return;
@@ -92,10 +107,10 @@ export function NodesPage() {
   const pageData = nodes.data ?? emptyPage<Node>(page);
   const list = pageData.items;
   const empty =
-    !nodes.isPending && !nodes.isError && pageData.total === 0 && !q && status === "all";
+    !nodes.isPending && !nodes.isError && pageData.total === 0 && !q && status === "all" && !tag;
   useEffect(() => {
     setPage(1);
-  }, [q, status]);
+  }, [q, status, tag]);
   useEffect(() => {
     if (!nodes.data) return;
     const pages = Math.max(1, Math.ceil(nodes.data.total / nodes.data.size) || 1);
@@ -126,6 +141,7 @@ export function NodesPage() {
         dockerCmd: r.dockerCmd,
         listen: r.listen,
         caPem: r.caPem,
+        binUrl: r.binUrl,
         hideNodeToken: r.hideNodeToken,
         note: t("nodes.rotatedNote", { sec: r.graceSec }),
         expiresAt: r.expiresAt,
@@ -186,6 +202,8 @@ export function NodesPage() {
             onQuery={setQ}
             status={status}
             onStatus={setStatus}
+            tag={tag}
+            onTag={setTag}
             facets={facets}
             loading={catalog.isPending}
           />
@@ -201,6 +219,7 @@ export function NodesPage() {
                   onClick={() => {
                     setQ("");
                     setStatus("all");
+                    setTag("");
                   }}
                 >
                   {t("nodes.clear")}
@@ -247,6 +266,7 @@ export function NodesPage() {
             <EditNodeForm
               key={editor.node.id}
               node={editor.node}
+              suggestions={allFleetTags}
               onDone={() => {
                 setEditor(null);
                 void qc.invalidateQueries({ queryKey: ["umbra"] });
@@ -254,6 +274,7 @@ export function NodesPage() {
             />
           ) : editor?.mode === "create" ? (
             <CreateNodeForm
+              suggestions={allFleetTags}
               onIssued={(v) => {
                 setEditor(null);
                 setIssued(v);
@@ -313,6 +334,8 @@ function NodeFleetBar({
   onQuery,
   status,
   onStatus,
+  tag,
+  onTag,
   facets,
   loading,
 }: {
@@ -320,13 +343,15 @@ function NodeFleetBar({
   onQuery: (value: string) => void;
   status: string;
   onStatus: (value: string) => void;
+  tag: string;
+  onTag: (value: string) => void;
   facets: NodeFacets;
   loading: boolean;
 }) {
   const { t } = useI18n();
-  const filtered = status !== "all" || q.trim() !== "";
+  const filtered = status !== "all" || q.trim() !== "" || tag !== "";
   return (
-    <div className="mb-5 space-y-4">
+    <div className="mb-5 space-y-3">
       <div className="workspace-view-row">
         <div role="group" aria-label={t("nodes.statusGroup")} className="service-view-tabs">
           {facets.status.map((item) => {
@@ -354,6 +379,48 @@ function NodeFleetBar({
           })}
         </div>
       </div>
+      {facets.tags.length > 0 ? (
+        <div
+          role="group"
+          aria-label={t("nodes.tagFilterGroup")}
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          <Tag className="size-3.5 text-stone" />
+          <button
+            type="button"
+            aria-pressed={tag === ""}
+            onClick={() => onTag("")}
+            className={cn(
+              "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors",
+              tag === ""
+                ? "bg-pine/15 text-pine"
+                : "bg-paper-2 text-stone hover:text-ink",
+            )}
+          >
+            {t("nodes.allTags")}
+          </button>
+          {facets.tags.map((item) => {
+            const selected = tag.toLowerCase() === item.value.toLowerCase();
+            return (
+              <button
+                key={item.value}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => onTag(selected ? "" : item.value)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors",
+                  selected
+                    ? "bg-pine/15 text-pine"
+                    : "bg-paper-2 text-stone hover:text-ink",
+                )}
+              >
+                <span>{item.label}</span>
+                <span className="font-mono text-[11px] opacity-75">{item.count}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       <div className="service-filter-bar">
         <SearchInput
           containerClassName="min-w-48 flex-1"
@@ -370,6 +437,7 @@ function NodeFleetBar({
             onClick={() => {
               onQuery("");
               onStatus("all");
+              onTag("");
             }}
           >
             {t("nodes.clear")}
@@ -416,6 +484,12 @@ function NodeCard({
   onExport: () => void;
 }) {
   const { t } = useI18n();
+  const outdated =
+    node.status === "online" &&
+    Boolean(node.version) &&
+    Boolean(node.expectedVersion) &&
+    node.version !== node.expectedVersion;
+  const offlineDiag = node.status === "offline" && node.lastDiag ? describeDiagEvent(node.lastDiag) : null;
   return (
     <article className="node-directory-row" role="listitem">
       <Link
@@ -425,8 +499,33 @@ function NodeCard({
         aria-label={t("nodes.openServices", { name: node.name })}
       >
         <span className="node-directory-identity">
-          <strong>{node.name}</strong>
-          <small>{node.comment || node.addr || platformLabel(node.os, node.arch)}</small>
+          <span className="flex flex-wrap items-center gap-1.5">
+            <strong>{node.name}</strong>
+            {(node.tags ?? []).map((item) => (
+              <span
+                key={item}
+                className="inline-flex items-center rounded-full bg-paper-2 px-2 py-0.5 text-[11px] font-medium text-ink-soft shadow-border"
+              >
+                {item}
+              </span>
+            ))}
+            {outdated ? (
+              <span
+                title={t("nodes.versionOutdatedHint", {
+                  current: node.version ?? "",
+                  expected: node.expectedVersion ?? "",
+                })}
+                className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-700 dark:text-amber-300"
+              >
+                {t("nodes.versionOutdated", { expected: node.expectedVersion ?? "" })}
+              </span>
+            ) : null}
+          </span>
+          <small>
+            {offlineDiag
+              ? `${offlineDiag.title} · ${formatRelative(node.lastDiag!.time)}`
+              : node.comment || node.addr || platformLabel(node.os, node.arch)}
+          </small>
         </span>
         <StatusDot status={node.status} label={statusText(node.status)} />
         <span className="node-directory-services">
@@ -516,10 +615,114 @@ function NodeMenu({
   );
 }
 
-function CreateNodeForm({ onIssued }: { onIssued: (v: Issued) => void }) {
+function TagInput({
+  tags,
+  onChange,
+  suggestions = [],
+}: {
+  tags: string[];
+  onChange: (next: string[]) => void;
+  suggestions?: string[];
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState("");
+  const addTag = (raw: string) => {
+    const pieces = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!pieces.length) return;
+    const next = [...tags];
+    for (const p of pieces) {
+      if (next.length >= 10) break;
+      if (next.some((x) => x.toLowerCase() === p.toLowerCase())) continue;
+      next.push(p.slice(0, 24));
+    }
+    onChange(next);
+    setDraft("");
+  };
+  const removeTag = (target: string) => {
+    onChange(tags.filter((x) => x !== target));
+  };
+  const availableSuggestions = suggestions.filter(
+    (s) => !tags.some((x) => x.toLowerCase() === s.toLowerCase()),
+  );
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>{t("nodes.tags")}</Label>
+      {tags.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5">
+          {tags.map((item) => (
+            <span
+              key={item}
+              className="inline-flex items-center gap-1 rounded-full bg-pine/12 px-2.5 py-0.5 text-xs font-medium text-pine"
+            >
+              <span>{item}</span>
+              <button
+                type="button"
+                aria-label={t("nodes.removeTag", { tag: item })}
+                onClick={() => removeTag(item)}
+                className="rounded-full p-0.5 hover:bg-pine/20"
+              >
+                <X className="size-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <Input
+        value={draft}
+        placeholder={t("nodes.tagsPlaceholder")}
+        onChange={(e) => {
+          const val = e.target.value;
+          if (val.includes(",")) {
+            addTag(val);
+          } else {
+            setDraft(val);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            addTag(draft);
+          } else if (e.key === "Backspace" && !draft && tags.length > 0) {
+            onChange(tags.slice(0, -1));
+          }
+        }}
+        onBlur={() => {
+          if (draft.trim()) addTag(draft);
+        }}
+      />
+      {availableSuggestions.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1">
+          {availableSuggestions.slice(0, 8).map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => addTag(item)}
+              className="rounded-full bg-paper-2 px-2 py-0.5 text-[11px] text-stone hover:text-ink shadow-border"
+            >
+              + {item}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <p className="text-xs text-stone">{t("nodes.tagsHint")}</p>
+    </div>
+  );
+}
+
+function CreateNodeForm({
+  onIssued,
+  suggestions = [],
+}: {
+  onIssued: (v: Issued) => void;
+  suggestions?: string[];
+}) {
   const { t } = useI18n();
   const [name, setName] = useState("");
   const [comment, setComment] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [os, setOs] = useState<Platform>("linux");
   const [arch, setArch] = useState<Arch>("amd64");
   const [neverExpire, setNeverExpire] = useState(false);
@@ -532,7 +735,8 @@ function CreateNodeForm({ onIssued }: { onIssued: (v: Issued) => void }) {
       : t("validate.nodeName");
   const showNameError = attempted || Boolean(name.trim()) ? nameError : null;
   const create = useMutation({
-    mutationFn: () => createNode({ data: { name: name.trim(), comment, os, arch, neverExpire } }),
+    mutationFn: () =>
+      createNode({ data: { name: name.trim(), comment, os, arch, tags, neverExpire } }),
     onSuccess: (res) => {
       toast.success(t("nodes.issuedToast"), { id: "create-node" });
       onIssued({
@@ -546,6 +750,7 @@ function CreateNodeForm({ onIssued }: { onIssued: (v: Issued) => void }) {
         dockerCmd: res.dockerCmd,
         listen: res.listen,
         caPem: res.caPem,
+        binUrl: res.binUrl,
         hideNodeToken: res.hideNodeToken,
         expiresAt: res.expiresAt,
         neverExpire: res.neverExpire,
@@ -611,6 +816,7 @@ function CreateNodeForm({ onIssued }: { onIssued: (v: Issued) => void }) {
                   options={ARCHS.map((p) => ({ value: p.id, label: p.label }))}
                 />
               </div>
+              <TagInput tags={tags} onChange={setTags} suggestions={suggestions} />
               <TextAreaField
                 label={t("nodes.comment")}
                 value={comment}
@@ -661,21 +867,52 @@ function CreateNodeForm({ onIssued }: { onIssued: (v: Issued) => void }) {
   );
 }
 
-function EditNodeForm({ node, onDone }: { node: Node; onDone: () => void }) {
+function EditNodeForm({
+  node,
+  suggestions = [],
+  onDone,
+}: {
+  node: Node;
+  suggestions?: string[];
+  onDone: () => void;
+}) {
   const { t } = useI18n();
   const [name, setName] = useState(node.name);
   const [comment, setComment] = useState(node.comment);
+  const [tags, setTags] = useState<string[]>(node.tags ?? []);
   const [os, setOs] = useState<Platform>((node.os as Platform) || "linux");
   const [arch, setArch] = useState<Arch>((node.arch as Arch) || "amd64");
   const [neverExpire, setNeverExpire] = useState(Boolean(node.tokenNoExpiry));
+  const [uninstallMode, setUninstallMode] = useState<"docker" | "user" | "bin">(
+    node.os === "darwin" || node.os === "windows" ? "user" : "docker",
+  );
+  const diagQuery = useQuery({
+    queryKey: ["umbra", "diagnostics", node.id],
+    queryFn: () => getDiagnostics({ data: { nodeId: node.id, limit: 5 } }),
+    enabled: node.status !== "online",
+  });
   const save = useMutation({
-    mutationFn: () => updateNode({ data: { id: node.id, name, comment, os, arch, neverExpire } }),
+    mutationFn: () =>
+      updateNode({ data: { id: node.id, name, comment, os, arch, tags, neverExpire } }),
     onSuccess: () => {
       toast.success(t("nodes.updated"));
       onDone();
     },
     onError: (e: Error) => toast.error(e.message),
   });
+  const servicePlatform = os === "docker" ? "linux" : os;
+  const uninstallCmd = nodeUninstallCmd(uninstallMode, servicePlatform, node.id);
+  const doctorCmd = nodeDoctorCmd(
+    uninstallMode === "bin" ? "bin" : "user",
+    servicePlatform,
+    node.id,
+  );
+  const outdated =
+    node.status === "online" &&
+    Boolean(node.version) &&
+    Boolean(node.expectedVersion) &&
+    node.version !== node.expectedVersion;
+  const diagEvents = diagQuery.data?.events ?? (node.lastDiag ? [node.lastDiag] : []);
 
   return (
     <>
@@ -712,7 +949,18 @@ function EditNodeForm({ node, onDone }: { node: Node; onDone: () => void }) {
                 {formatBps((node.bpsIn ?? 0) + (node.bpsOut ?? 0))}
               </dd>
             </div>
-            <div className="col-span-2">
+            <div>
+              <dt className="text-stone">{t("nodes.version")}</dt>
+              <dd className="mt-1 flex flex-wrap items-center gap-1.5 font-mono">
+                <span>{node.version ? `v${node.version}` : t("nodes.versionUnknown")}</span>
+                {outdated ? (
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                    {t("nodes.versionOutdated", { expected: node.expectedVersion ?? "" })}
+                  </span>
+                ) : null}
+              </dd>
+            </div>
+            <div>
               <dt className="text-stone">{t("nodes.credential")}</dt>
               <dd className="mt-1">
                 {node.status === "revoked"
@@ -725,6 +973,65 @@ function EditNodeForm({ node, onDone }: { node: Node; onDone: () => void }) {
               </dd>
             </div>
           </dl>
+          {outdated ? (
+            <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-ink-soft">
+              {t("nodes.versionOutdatedHint", {
+                current: node.version ?? "",
+                expected: node.expectedVersion ?? "",
+              })}
+            </p>
+          ) : null}
+          {node.status !== "online" ? (
+            <section className="space-y-2 rounded-lg border border-line bg-paper-2 p-3 text-xs">
+              <div className="flex items-center gap-1.5 font-medium text-ink">
+                <AlertTriangle className="size-3.5 text-rose" />
+                <span>{t("nodes.diagTitle")}</span>
+              </div>
+              {diagEvents.length > 0 ? (
+                <ul className="space-y-2">
+                  {diagEvents.slice(0, 3).map((ev, idx) => {
+                    const summary = describeDiagEvent(ev);
+                    return (
+                      <li
+                        key={`${ev.time}-${ev.ip}-${idx}`}
+                        className="rounded-md bg-paper p-2.5 shadow-border"
+                      >
+                        <p className="font-medium text-ink">{summary.title}</p>
+                        <p className="mt-0.5 text-ink-soft">{summary.hint}</p>
+                        <p className="mt-1 font-mono text-[11px] text-stone">
+                          {t("nodes.diagFromIp", { ip: ev.ip })} · {formatRelative(ev.time)}
+                          {ev.detail ? ` · ${ev.detail}` : ""}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="text-stone">{t("nodes.diagNoEvents")}</p>
+              )}
+              <details className="rounded-md bg-paper p-2 shadow-border">
+                <summary className="cursor-pointer font-medium text-ink">
+                  {t("nodes.diagDoctorTitle")}
+                </summary>
+                <p className="mt-1.5 text-stone">{t("nodes.diagDoctorHint")}</p>
+                <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-all rounded bg-paper-2 p-2 font-mono text-[11px]">
+                  {doctorCmd}
+                </pre>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(doctorCmd);
+                    toast.success(t("nodes.doctorCopied"));
+                  }}
+                >
+                  {t("nodes.copyDoctor")}
+                </Button>
+              </details>
+            </section>
+          ) : null}
           <TextField
             label={t("nodes.name")}
             required
@@ -753,6 +1060,7 @@ function EditNodeForm({ node, onDone }: { node: Node; onDone: () => void }) {
               options={ARCHS.map((p) => ({ value: p.id, label: p.label }))}
             />
           </div>
+          <TagInput tags={tags} onChange={setTags} suggestions={suggestions} />
           <TextAreaField
             label={t("nodes.comment")}
             value={comment}
@@ -766,6 +1074,46 @@ function EditNodeForm({ node, onDone }: { node: Node; onDone: () => void }) {
               onChange={setNeverExpire}
             />
           ) : null}
+          <details className="rounded-lg border border-line bg-paper-2 p-3 text-xs">
+            <summary className="cursor-pointer font-medium text-ink">
+              {t("nodes.uninstallTitle")}
+            </summary>
+            <p className="mt-1.5 text-stone">{t("nodes.uninstallHint")}</p>
+            <div className="mt-2 grid grid-cols-3 gap-0.5 rounded-md bg-paper p-0.5 shadow-border">
+              {(["docker", "user", "bin"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setUninstallMode(m)}
+                  className={cn(
+                    "h-7 rounded-sm px-2 text-xs font-medium",
+                    uninstallMode === m ? "bg-paper-2 text-ink shadow-xs" : "text-stone hover:text-ink",
+                  )}
+                >
+                  {m === "docker"
+                    ? t("nodes.docker")
+                    : m === "user"
+                      ? t("nodes.userMode")
+                      : t("nodes.binary")}
+                </button>
+              ))}
+            </div>
+            <pre className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-all rounded bg-paper p-2.5 font-mono text-[11px] leading-relaxed text-ink shadow-border">
+              {uninstallCmd}
+            </pre>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="mt-2"
+              onClick={() => {
+                void navigator.clipboard.writeText(uninstallCmd);
+                toast.success(t("nodes.uninstallCopied"));
+              }}
+            >
+              {t("nodes.copyUninstall")}
+            </Button>
+          </details>
         </SheetBody>
         <SheetFooter className="flex items-center justify-end gap-2">
           <SheetClose asChild>

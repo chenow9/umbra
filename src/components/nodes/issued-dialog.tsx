@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -13,11 +15,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useI18n } from "@/lib/i18n";
-import { caDownloadURL, listNodes } from "@/lib/umbra/api";
+import { caDownloadURL, getDiagnostics, listNodes } from "@/lib/umbra/api";
+import { describeDiagEvent } from "@/lib/umbra/diag";
+import { formatRelative } from "@/lib/umbra/format";
 import {
+  DEFAULT_BIN_BASE_URL,
+  nodeDoctorCmd,
   nodeEnrollDockerCmd,
   nodeEnrollServiceCmd,
   nodeEnrollUserCmd,
+  withBinaryAutoDownload,
   type Arch,
   type Platform,
 } from "@/lib/umbra/units";
@@ -32,6 +39,7 @@ export type Issued = {
   dockerCmd?: string;
   listen?: string;
   caPem?: string;
+  binUrl?: string;
   hideNodeToken?: boolean;
   note?: string;
   expiresAt?: string;
@@ -70,7 +78,16 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
   const liveNodes = useQuery({ queryKey: ["umbra", "nodes"], queryFn: listNodes });
   const online = liveNodes.data?.find((node) => node.id === issued.id)?.status === "online";
   const [kind, setKind] = useState<EnrollKind>(defaultEnrollKind(issued.os));
+  const [autoDownload, setAutoDownload] = useState(true);
+  const [mirrorUrl, setMirrorUrl] = useState(issued.binUrl ?? "");
+  const [openedAt] = useState(() => Date.now() - 120_000);
   const [fetchedPem, setFetchedPem] = useState(issued.caPem ?? "");
+  const diag = useQuery({
+    queryKey: ["umbra", "diagnostics", issued.id],
+    queryFn: () => getDiagnostics({ data: { nodeId: issued.id, limit: 6 } }),
+    enabled: !online,
+    refetchInterval: 3000,
+  });
   useEffect(() => {
     if (issued.caPem) return;
     const ac = new AbortController();
@@ -90,7 +107,7 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
       ? issued.dockerCmd
       : nodeEnrollDockerCmd(issued.id, issued.token, server, pem || undefined, issued.hideNodeToken);
   const servicePlatform = issued.os === "docker" ? "linux" : issued.os;
-  const userCmd =
+  const baseUserCmd =
     issued.userCmd && (issued.userCmd.includes("BEGIN CERTIFICATE") || !pem)
       ? issued.userCmd
       : nodeEnrollUserCmd(
@@ -102,7 +119,7 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
           pem || undefined,
           issued.hideNodeToken,
         );
-  const binCmd = nodeEnrollServiceCmd(
+  const baseBinCmd = nodeEnrollServiceCmd(
     servicePlatform,
     issued.arch,
     issued.id,
@@ -111,8 +128,22 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
     pem || undefined,
     issued.hideNodeToken,
   );
+  const dlBase = mirrorUrl.trim() || issued.binUrl?.trim() || DEFAULT_BIN_BASE_URL;
+  const userCmd = autoDownload
+    ? withBinaryAutoDownload(baseUserCmd, servicePlatform, issued.arch, "umbra-node", dlBase)
+    : baseUserCmd;
+  const binCmd = autoDownload
+    ? withBinaryAutoDownload(baseBinCmd, servicePlatform, issued.arch, "umbra-node", dlBase)
+    : baseBinCmd;
   const cmd = (kind === "docker" ? dockerCmd : kind === "user" ? userCmd : binCmd).trim();
   const hasCA = cmd.includes("BEGIN CERTIFICATE");
+  const recentDiag = (diag.data?.events ?? []).find((ev) => {
+    const ts = Date.parse(ev.time);
+    return Number.isFinite(ts) && ts >= openedAt;
+  });
+  const recentSummary = recentDiag ? describeDiagEvent(recentDiag) : null;
+  const doctorCommand =
+    kind !== "docker" ? nodeDoctorCmd(kind, servicePlatform, issued.id) : null;
 
   return (
     <>
@@ -125,6 +156,23 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
         <p className="mt-1 text-xs text-stone">
           {online ? t("nodes.onlineReadyHint") : t("nodes.waitingOnlineHint")}
         </p>
+        {!online && recentDiag && recentSummary ? (
+          <div className="mt-3 rounded-md border border-rose/30 bg-rose/5 p-3 text-xs">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-rose" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-medium text-ink">
+                  {t("nodes.diagRecentFail")}：{recentSummary.title}
+                </p>
+                <p className="text-ink-soft">{recentSummary.hint}</p>
+                <p className="font-mono text-[11px] text-stone">
+                  {t("nodes.diagFromIp", { ip: recentDiag.ip })} · {formatRelative(recentDiag.time)}
+                  {recentDiag.detail ? ` · ${recentDiag.detail}` : ""}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : null}
         {online ? (
           <Button asChild className="mt-3">
             <Link
@@ -195,6 +243,33 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
             : t("nodes.missingCa")}
         </p>
         <p className="mt-1 text-xs leading-relaxed text-stone">{t("nodes.instanceNote")}</p>
+        {kind !== "docker" ? (
+          <div className="mt-3 space-y-2 rounded-md border border-line/70 bg-paper p-3">
+            <label className="flex cursor-pointer items-start gap-2 text-xs">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-3.5 accent-pine"
+                checked={autoDownload}
+                onChange={(e) => setAutoDownload(e.target.checked)}
+              />
+              <span className="space-y-0.5">
+                <span className="block font-medium text-ink">{t("nodes.autoDownload")}</span>
+                <span className="block text-stone">{t("nodes.autoDownloadHint")}</span>
+              </span>
+            </label>
+            {autoDownload ? (
+              <details className="text-xs text-stone">
+                <summary className="cursor-pointer py-1">{t("nodes.mirrorUrl")}</summary>
+                <Input
+                  value={mirrorUrl}
+                  onChange={(e) => setMirrorUrl(e.target.value)}
+                  placeholder={t("nodes.mirrorUrlPh")}
+                  className="mt-1.5 h-8 font-mono text-xs"
+                />
+              </details>
+            ) : null}
+          </div>
+        ) : null}
         <Button
           type="button"
           className="mt-3"
@@ -215,6 +290,31 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
           {cmd}
         </pre>
       </details>
+
+      {doctorCommand ? (
+        <details className="mt-2 rounded-md bg-paper-2 shadow-border">
+          <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-stone hover:text-ink">
+            {t("nodes.diagDoctorTitle")}
+          </summary>
+          <div className="space-y-2 border-t border-line p-3 text-xs">
+            <p className="text-stone">{t("nodes.diagDoctorHint")}</p>
+            <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-paper p-2 font-mono text-[11px] text-ink">
+              {doctorCommand}
+            </pre>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                void navigator.clipboard.writeText(doctorCommand);
+                toast.success(t("nodes.doctorCopied"));
+              }}
+            >
+              {t("nodes.copyDoctor")}
+            </Button>
+          </div>
+        </details>
+      ) : null}
 
       <p className="mt-2 text-xs leading-relaxed text-stone">
         {kind === "docker"

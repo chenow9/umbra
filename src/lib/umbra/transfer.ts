@@ -125,6 +125,7 @@ export type ImportNodeResult = {
   installCmd?: string;
   userCmd?: string;
   dockerCmd?: string;
+  binUrl?: string;
   listen?: string;
   caPem?: string;
   hideNodeToken?: boolean;

@@ -28,6 +28,7 @@ import {
 } from "@/lib/umbra/format";
 import type { Mapping, MappingMode, Proto } from "@/lib/umbra/types";
 import {
+  SERVICE_PRESETS,
   accessOptions,
   needsPublicConfirm,
   serviceErrors,
@@ -239,6 +240,49 @@ export function ServiceEditor({
           ) : null}
           {editing || step === 0 ? (
             <>
+              {!editing ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-xs font-medium text-ink-soft">
+                      {t("editor.presetsLabel")}
+                    </span>
+                    <span className="text-[11px] text-stone">{t("editor.presetsHint")}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SERVICE_PRESETS.map((preset) => {
+                      const active =
+                        proto === preset.proto && localPort === String(preset.localPort);
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setProto(preset.proto);
+                            setLocalPort(String(preset.localPort));
+                            const cur = name.trim();
+                            if (
+                              !cur ||
+                              SERVICE_PRESETS.some((p) => p.defaultName === cur)
+                            ) {
+                              setName(preset.defaultName);
+                            }
+                          }}
+                          className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
+                            active
+                              ? "bg-pine/15 text-pine"
+                              : "bg-paper-2 text-ink-soft shadow-border hover:text-ink"
+                          }`}
+                        >
+                          <span>{preset.label}</span>
+                          <span className="font-mono text-[11px] opacity-70">
+                            :{preset.localPort}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
               <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {editing ? (
                   <h3 className="text-sm font-semibold sm:col-span-2">01 · {t("editor.where")}</h3>

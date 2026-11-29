@@ -5,7 +5,48 @@ import (
 	"net"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
+
+const (
+	maxNodeTags   = 10
+	maxNodeTagLen = 24
+)
+
+func normalizeNodeTags(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		tag := strings.TrimSpace(item)
+		if tag == "" {
+			continue
+		}
+		if utf8.RuneCountInString(tag) > maxNodeTagLen {
+			return nil, fmt.Errorf("标签长度不能超过 %d 个字符", maxNodeTagLen)
+		}
+		for _, r := range tag {
+			if unicode.IsControl(r) || r == ',' {
+				return nil, fmt.Errorf("标签包含无效字符")
+			}
+		}
+		key := strings.ToLower(tag)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, tag)
+		if len(out) > maxNodeTags {
+			return nil, fmt.Errorf("每个节点最多设置 %d 个标签", maxNodeTags)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
 
 func validNodeName(name string) error {
 	name = strings.TrimSpace(name)

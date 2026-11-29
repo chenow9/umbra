@@ -9,6 +9,7 @@ import type {
   Node,
   AuditItem,
   ControlFrameRow,
+  DiagnosticsResponse,
   Mapping,
   Overview,
   ProbeResult,
@@ -177,6 +178,7 @@ export function queryNodes(data: {
   q?: string;
   status?: string;
   os?: string;
+  tag?: string;
   page: number;
   size: number;
 }) {
@@ -186,7 +188,18 @@ export function queryNodes(data: {
   if (data.q) q.set("q", data.q);
   if (data.status) q.set("status", data.status);
   if (data.os) q.set("os", data.os);
+  if (data.tag) q.set("tag", data.tag);
   return api<ListPage<Node>>(`/v1/nodes?${q}`);
+}
+
+export function getDiagnostics({
+  data,
+}: { data?: { nodeId?: string; limit?: number } } = {}) {
+  const q = new URLSearchParams();
+  if (data?.nodeId) q.set("nodeId", data.nodeId);
+  if (data?.limit) q.set("limit", String(data.limit));
+  const s = q.toString();
+  return api<DiagnosticsResponse>(`/v1/diagnostics${s ? `?${s}` : ""}`);
 }
 
 export function listMappings() {
@@ -255,7 +268,14 @@ export function getTraffic({
 export function createNode({
   data,
 }: {
-  data: { name: string; comment?: string; os: string; arch: string; neverExpire?: boolean };
+  data: {
+    name: string;
+    comment?: string;
+    os: string;
+    arch: string;
+    tags?: string[];
+    neverExpire?: boolean;
+  };
 }) {
   return api<{
     id: string;
@@ -270,6 +290,7 @@ export function createNode({
     listen?: string;
     caURL?: string;
     caPem?: string;
+    binUrl?: string;
     hideNodeToken?: boolean;
   }>("/v1/nodes", {
     method: "POST",
@@ -292,6 +313,7 @@ export function rotateNodeToken({ data }: { data: { id: string; neverExpire?: bo
     dockerCmd?: string;
     listen?: string;
     caPem?: string;
+    binUrl?: string;
     hideNodeToken?: boolean;
   }>(`/v1/nodes/${encodeURIComponent(data.id)}/rotate`, {
     method: "POST",
@@ -329,6 +351,7 @@ export function updateNode({
     comment?: string;
     os?: string;
     arch?: string;
+    tags?: string[];
     neverExpire?: boolean;
   };
 }) {

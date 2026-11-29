@@ -213,6 +213,117 @@ export function serviceCanConnect(mapping: Mapping): boolean {
   return serviceState({ ...mapping, lastProbeError: undefined }).kind === "ready";
 }
 
+export type ServicePreset = {
+  id: string;
+  label: string;
+  defaultName: string;
+  proto: Proto;
+  localPort: number;
+};
+
+export const SERVICE_PRESETS: ServicePreset[] = [
+  { id: "ssh", label: "SSH", defaultName: "ssh", proto: "tcp", localPort: 22 },
+  { id: "http", label: "HTTP", defaultName: "web", proto: "tcp", localPort: 80 },
+  { id: "https", label: "HTTPS", defaultName: "https", proto: "tcp", localPort: 443 },
+  { id: "web-dev", label: "Web 8080", defaultName: "app", proto: "tcp", localPort: 8080 },
+  { id: "rdp", label: "RDP", defaultName: "rdp", proto: "tcp", localPort: 3389 },
+  { id: "postgres", label: "PostgreSQL", defaultName: "postgres", proto: "tcp", localPort: 5432 },
+  { id: "mysql", label: "MySQL", defaultName: "mysql", proto: "tcp", localPort: 3306 },
+  { id: "redis", label: "Redis", defaultName: "redis", proto: "tcp", localPort: 6379 },
+];
+
+export type ConnectShortcut = {
+  id: string;
+  label: string;
+  command: string;
+  href?: string;
+};
+
+function splitHostPort(addr: string): { host: string; port: string } | null {
+  const trimmed = addr.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]");
+    if (end < 0 || trimmed[end + 1] !== ":") return null;
+    const host = trimmed.slice(0, end + 1);
+    const port = trimmed.slice(end + 2);
+    return host && port ? { host, port } : null;
+  }
+  const idx = trimmed.lastIndexOf(":");
+  if (idx <= 0) return null;
+  const host = trimmed.slice(0, idx);
+  const port = trimmed.slice(idx + 1);
+  return host && port ? { host, port } : null;
+}
+
+/** Suggest one-click copyable connect commands for a mapped service. */
+export function serviceConnectShortcuts(mapping: Mapping): ConnectShortcut[] {
+  if (mapping.proto !== "tcp") return [];
+  const addr =
+    mapping.mode === "visitor" ? `127.0.0.1:${mapping.localPort}` : (mapping.entryAddress ?? "");
+  const parsed = splitHostPort(addr);
+  if (!parsed) return [];
+  const { host, port } = parsed;
+  const name = mapping.name.toLowerCase();
+  const lp = mapping.localPort;
+  const out: ConnectShortcut[] = [];
+  const bareHost = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+
+  if (lp === 22 || /\bssh\b/.test(name) || name.startsWith("ssh-") || name.endsWith("-ssh")) {
+    out.push({
+      id: "ssh",
+      label: "SSH",
+      command: port === "22" ? `ssh root@${bareHost}` : `ssh root@${bareHost} -p ${port}`,
+    });
+  }
+  if (lp === 443 || lp === 8443 || name.includes("https")) {
+    const url = port === "443" ? `https://${host}` : `https://${host}:${port}`;
+    out.push({ id: "https", label: "HTTPS", command: url, href: url });
+  } else if (
+    lp === 80 ||
+    lp === 8080 ||
+    lp === 8096 ||
+    lp === 3000 ||
+    lp === 5173 ||
+    lp === 8000 ||
+    name.includes("http") ||
+    name.includes("web") ||
+    Boolean(mapping.lastProbePreview?.startsWith("HTTP/"))
+  ) {
+    const url = port === "80" ? `http://${host}` : `http://${host}:${port}`;
+    out.push({ id: "http", label: "HTTP", command: url, href: url });
+  }
+  if (lp === 5432 || name.includes("postgres") || name.includes("pgsql")) {
+    out.push({
+      id: "postgres",
+      label: "psql",
+      command: `psql -h ${bareHost} -p ${port} -U postgres`,
+    });
+  }
+  if (lp === 3306 || name.includes("mysql") || name.includes("mariadb")) {
+    out.push({
+      id: "mysql",
+      label: "MySQL",
+      command: `mysql -h ${bareHost} -P ${port} -u root -p`,
+    });
+  }
+  if (lp === 6379 || name.includes("redis")) {
+    out.push({
+      id: "redis",
+      label: "Redis",
+      command: `redis-cli -h ${bareHost} -p ${port}`,
+    });
+  }
+  if (lp === 3389 || name.includes("rdp")) {
+    out.push({
+      id: "rdp",
+      label: "RDP",
+      command: `mstsc /v:${host}:${port}`,
+    });
+  }
+  return out;
+}
+
 export function serviceGateReason(mapping: Mapping): string | undefined {
   if (serviceCanConnect(mapping)) return undefined;
   const state = serviceState(mapping);

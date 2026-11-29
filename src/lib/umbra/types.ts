@@ -4,13 +4,31 @@ export type MappingMode = "visitor" | "spa" | "public";
 export type ListenState = "pending" | "listening" | "ready" | "disabled" | "error";
 export type PushState = "acked" | "pending" | "pending_offline" | "error";
 
+export type DiagEvent = {
+  time: string;
+  ip: string;
+  nodeId?: string;
+  kind: "handshake" | "disconnect" | string;
+  stage: string;
+  reason: string;
+  detail?: string;
+};
+
+export type DiagnosticsResponse = {
+  gateVersion: string;
+  events: DiagEvent[];
+};
+
 export type Node = {
   id: string;
   name: string;
   comment: string;
+  tags?: string[];
   status: NodeStatus;
   addr: string | null;
   version: string | null;
+  expectedVersion?: string;
+  lastDiag?: DiagEvent;
   os: string;
   arch: string;
   lastSeen: string | null;
@@ -121,6 +139,7 @@ export type Overview = {
   bpsOut: number;
   recentAudit: AuditItem[];
   alerts?: OverviewAlert[];
+  gateVersion?: string;
 };
 
 export type VisitorTicket = {

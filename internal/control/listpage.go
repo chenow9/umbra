@@ -96,11 +96,20 @@ func asString(v any) string {
 	return s
 }
 
-func filterNodeViews(views []map[string]any, q, status, os string) []map[string]any {
+func asStringSlice(v any) []string {
+	if v == nil {
+		return nil
+	}
+	s, _ := v.([]string)
+	return s
+}
+
+func filterNodeViews(views []map[string]any, q, status, os, tag string) []map[string]any {
 	q = strings.ToLower(strings.TrimSpace(q))
 	status = strings.TrimSpace(status)
 	os = strings.TrimSpace(os)
-	if q == "" && status == "" && os == "" {
+	tag = strings.ToLower(strings.TrimSpace(tag))
+	if q == "" && status == "" && os == "" && tag == "" {
 		return views
 	}
 	out := make([]map[string]any, 0, len(views))
@@ -111,11 +120,26 @@ func filterNodeViews(views []map[string]any, q, status, os string) []map[string]
 		if os != "" && asString(v["os"]) != os {
 			continue
 		}
+		tags := asStringSlice(v["tags"])
+		if tag != "" {
+			matched := false
+			for _, t := range tags {
+				if strings.ToLower(t) == tag {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
 		if q != "" {
-			blob := strings.ToLower(strings.Join([]string{
+			parts := []string{
 				asString(v["name"]), asString(v["comment"]), asString(v["addr"]),
 				asString(v["os"]), asString(v["arch"]),
-			}, " "))
+			}
+			parts = append(parts, tags...)
+			blob := strings.ToLower(strings.Join(parts, " "))
 			if !strings.Contains(blob, q) {
 				continue
 			}

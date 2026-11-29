@@ -15,6 +15,7 @@ export type NodeQuery = {
   q?: string;
   status?: string;
   os?: string;
+  tag?: string;
   page: number;
   size: number;
 };
@@ -56,6 +57,7 @@ export type MappingFacets = {
 
 export type NodeFacets = {
   status: FacetOption[];
+  tags: FacetOption[];
 };
 
 export type AuditQuery = {
@@ -85,11 +87,14 @@ export function filterNodes(rows: Node[], q: NodeQuery): Node[] {
   const needle = (q.q ?? "").trim().toLowerCase();
   const status = (q.status ?? "").trim();
   const os = (q.os ?? "").trim();
+  const tag = (q.tag ?? "").trim().toLowerCase();
   return rows.filter((n) => {
     if (status && n.status !== status) return false;
     if (os && n.os !== os) return false;
+    if (tag && !(n.tags ?? []).some((item) => item.toLowerCase() === tag)) return false;
     if (!needle) return true;
-    return `${n.name} ${n.comment} ${n.addr ?? ""} ${n.os} ${n.arch}`
+    const tagBlob = (n.tags ?? []).join(" ");
+    return `${n.name} ${n.comment} ${tagBlob} ${n.addr ?? ""} ${n.os} ${n.arch}`
       .toLowerCase()
       .includes(needle);
   });
@@ -219,10 +224,38 @@ function orderedFacets(
   return out;
 }
 
-export function nodeFacets(rows: Node[], q: Pick<NodeQuery, "q" | "status"> = {}): NodeFacets {
-  const searched = filterNodes(rows, { q: q.q, page: 1, size: Math.max(rows.length, 1) });
+export function nodeFacets(
+  rows: Node[],
+  q: Pick<NodeQuery, "q" | "status" | "tag"> = {},
+): NodeFacets {
+  const searched = filterNodes(rows, {
+    q: q.q,
+    tag: q.tag,
+    page: 1,
+    size: Math.max(rows.length, 1),
+  });
   const statusCount = (status?: NodeStatus) =>
     status ? searched.filter((n) => n.status === status).length : searched.length;
+  const tagScope = filterNodes(rows, {
+    q: q.q,
+    status: q.status === "all" ? undefined : q.status,
+    page: 1,
+    size: Math.max(rows.length, 1),
+  });
+  const tagCounts = new Map<string, { label: string; count: number }>();
+  for (const n of tagScope) {
+    for (const raw of n.tags ?? []) {
+      const label = raw.trim();
+      if (!label) continue;
+      const key = label.toLowerCase();
+      const prev = tagCounts.get(key);
+      if (prev) prev.count += 1;
+      else tagCounts.set(key, { label, count: 1 });
+    }
+  }
+  const tags: FacetOption[] = [...tagCounts.values()]
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, collateLocale(getLocale())))
+    .map((item) => ({ value: item.label, label: item.label, count: item.count }));
   return {
     status: [
       { value: "all", label: t("status.all"), count: statusCount() },
@@ -245,6 +278,7 @@ export function nodeFacets(rows: Node[], q: Pick<NodeQuery, "q" | "status"> = {}
         status: "revoked",
       },
     ],
+    tags,
   };
 }
 

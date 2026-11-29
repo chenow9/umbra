@@ -1,7 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_BIN_BASE_URL,
   gateInstall,
+  nodeDoctorCmd,
   nodeEnrollBinCmd,
   nodeEnrollDarwinCmd,
   nodeEnrollDarwinUserCmd,
@@ -13,8 +15,11 @@ import {
   nodeEnrollWindowsCmd,
   nodeEnrollWindowsUserCmd,
   nodeInstanceKey,
+  nodeUninstallCmd,
   portableVisitorCommand,
   shSingleQuote,
+  visitorUserInstall,
+  withBinaryAutoDownload,
 } from "./units.ts";
 
 const pem = `-----BEGIN CERTIFICATE-----
@@ -278,6 +283,71 @@ describe("node enrollment rootless user commands", () => {
     for (const cmd of [linux, darwin, windows]) {
       assert.doesNotMatch(cmd, /sudo/);
       assertLeavesLegacyInstall(cmd);
+    }
+  });
+});
+
+describe("auto-download, uninstall, doctor, and rootless visitor helpers", () => {
+  it("injects idempotent auto-download for Unix and Windows", () => {
+    const linux = withBinaryAutoDownload(
+      nodeEnrollLinuxUserCmd(nodeID, "umbra_boot_abc", "gate:4400", "amd64", pem),
+      "linux",
+      "amd64",
+      "umbra-node",
+    );
+    assert.match(linux, /if \[ ! -f '\.\/umbra-node_linux_amd64' \]; then/);
+    assert.match(linux, new RegExp(DEFAULT_BIN_BASE_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(linux, /curl -fSL/);
+    assert.match(linux, /wget -O/);
+
+    const win = withBinaryAutoDownload(
+      nodeEnrollWindowsUserCmd(nodeID, "umbra_boot_abc", "gate:4400", "arm64", pem),
+      "windows",
+      "arm64",
+      "umbra-node",
+      "https://mirror.example.com/umbra/",
+    );
+    assert.match(win, /Invoke-WebRequest -Uri 'https:\/\/mirror\.example\.com\/umbra\/umbra-node_windows_arm64\.exe'/);
+  });
+
+  it("generates isolated per-node uninstall commands across all modes and platforms", () => {
+    const dk = nodeUninstallCmd("docker", "linux", nodeID);
+    assert.match(dk, /docker rm -f umbra-node-nde-abc/);
+    assert.match(dk, /\$HOME\/\.umbra\/nde-abc/);
+    assertLeavesLegacyInstall(dk);
+
+    for (const platform of ["linux", "darwin", "windows"] as const) {
+      const user = nodeUninstallCmd("user", platform, nodeID);
+      assert.doesNotMatch(user, /sudo/);
+      assert.doesNotMatch(user, /New-Service|sc\.exe/);
+      assert.match(user, /nde-abc/);
+      assertLeavesLegacyInstall(user);
+
+      const sys = nodeUninstallCmd("bin", platform, nodeID);
+      assert.match(sys, /nde-abc/);
+      assertLeavesLegacyInstall(sys);
+    }
+  });
+
+  it("generates umbra-node doctor commands and rootless visitor install commands", () => {
+    const docLinux = nodeDoctorCmd("user", "linux", nodeID);
+    assert.match(docLinux, /umbra-node" doctor --server/);
+    assert.doesNotMatch(docLinux, /sudo/);
+
+    for (const platform of ["linux", "darwin", "windows"] as const) {
+      const vis = visitorUserInstall(
+        platform,
+        "amd64",
+        "umbra-visit --server gate:4400 --tls-ca /etc/umbra/ca.crt --ticket t1 --local 127.0.0.1:2222",
+      );
+      assert.doesNotMatch(vis, /sudo/);
+      assert.doesNotMatch(vis, /ProgramFiles/);
+      assert.match(vis, /--ticket t1/);
+      if (platform === "windows") {
+        assert.match(vis, /\$env:LOCALAPPDATA/);
+      } else {
+        assert.match(vis, /\$HOME\/\.local\/bin\/umbra-visit/);
+      }
     }
   });
 });

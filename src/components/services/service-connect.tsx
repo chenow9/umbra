@@ -23,6 +23,7 @@ import {
 import { Hint } from "@/components/ui/tooltip";
 import {
   accessOptions,
+  serviceConnectShortcuts,
   serviceState,
   serviceCanConnect,
   serviceGateReason,
@@ -33,6 +34,8 @@ import {
   PLATFORMS,
   binaryName,
   portableVisitorCommand,
+  visitorUserInstall,
+  withBinaryAutoDownload,
   type Platform,
   type Arch,
 } from "@/lib/umbra/units";
@@ -48,6 +51,8 @@ function useConnectSession(mapping?: Mapping) {
   const [label, setLabel] = useState("");
   const [platform, setPlatform] = useState<Platform>("linux");
   const [arch, setArch] = useState<Arch>("amd64");
+  const [visitMode, setVisitMode] = useState<"portable" | "user">("portable");
+  const [autoDownload, setAutoDownload] = useState(true);
   const [revokeTarget, setRevokeTarget] = useState<VisitorTicket | null>(null);
   return {
     task,
@@ -60,6 +65,10 @@ function useConnectSession(mapping?: Mapping) {
     setPlatform,
     arch,
     setArch,
+    visitMode,
+    setVisitMode,
+    autoDownload,
+    setAutoDownload,
     revokeTarget,
     setRevokeTarget,
   };
@@ -94,11 +103,26 @@ export function ServiceConnect({ mapping: m, onEdit }: { mapping: Mapping; onEdi
     setPlatform,
     arch,
     setArch,
+    visitMode,
+    setVisitMode,
+    autoDownload,
+    setAutoDownload,
     revokeTarget,
     setRevokeTarget,
   } = session;
-  const visitCommand = issued ? portableVisitorCommand(issued.visitCmd, platform, arch) : "";
-  const visitBinary = binaryName("umbra-visit", platform, arch);
+  const visitPlatform: Exclude<Platform, "docker"> =
+    platform === "docker" ? "linux" : platform;
+  const baseVisitCommand = issued
+    ? visitMode === "user"
+      ? visitorUserInstall(visitPlatform, arch, issued.visitCmd)
+      : portableVisitorCommand(issued.visitCmd, visitPlatform, arch)
+    : "";
+  const visitCommand =
+    baseVisitCommand && autoDownload
+      ? withBinaryAutoDownload(baseVisitCommand, visitPlatform, arch, "umbra-visit")
+      : baseVisitCommand;
+  const visitBinary = binaryName("umbra-visit", visitPlatform, arch);
+  const shortcuts = serviceConnectShortcuts(m);
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["umbra"] });
@@ -234,7 +258,48 @@ export function ServiceConnect({ mapping: m, onEdit }: { mapping: Mapping; onEdi
                 {issued ? (
                   <div className="space-y-3 rounded-lg border border-pine/30 bg-paper-2 p-3">
                     <p className="text-sm font-medium">{t("connect.saveCmd")}</p>
-                    <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-relaxed">
+                    <div
+                      role="tablist"
+                      aria-label={t("connect.visitorInstallMode")}
+                      className="grid grid-cols-1 gap-0.5 rounded-md bg-paper p-0.5 shadow-border sm:grid-cols-2"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={visitMode === "portable"}
+                        onClick={() => setVisitMode("portable")}
+                        className={`h-8 rounded-sm px-2 text-xs font-medium ${
+                          visitMode === "portable"
+                            ? "bg-paper-2 text-ink shadow-xs"
+                            : "text-stone hover:text-ink"
+                        }`}
+                      >
+                        {t("connect.visitorPortable")}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={visitMode === "user"}
+                        onClick={() => setVisitMode("user")}
+                        className={`h-8 rounded-sm px-2 text-xs font-medium ${
+                          visitMode === "user"
+                            ? "bg-paper-2 text-ink shadow-xs"
+                            : "text-stone hover:text-ink"
+                        }`}
+                      >
+                        {t("connect.visitorUserDir")}
+                      </button>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-soft">
+                      <input
+                        type="checkbox"
+                        className="size-3.5 accent-pine"
+                        checked={autoDownload}
+                        onChange={(e) => setAutoDownload(e.target.checked)}
+                      />
+                      <span>{t("connect.visitorAutoDownload")}</span>
+                    </label>
+                    <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-all rounded bg-paper p-2.5 font-mono text-xs leading-relaxed">
                       {visitCommand}
                     </pre>
                     <p className="text-xs text-stone">
@@ -279,6 +344,41 @@ export function ServiceConnect({ mapping: m, onEdit }: { mapping: Mapping; onEdi
                     {t("connect.noAdvertise", { port: m.entryPort ?? "" })}
                   </p>
                 )}
+                {shortcuts.length > 0 ? (
+                  <div className="space-y-2 rounded-lg border border-line bg-paper-2 p-3">
+                    <div>
+                      <p className="text-xs font-medium text-ink">{t("connect.shortcutsTitle")}</p>
+                      <p className="text-[11px] text-stone">{t("connect.shortcutsHint")}</p>
+                    </div>
+                    <ul className="space-y-2">
+                      {shortcuts.map((sc) => (
+                        <li
+                          key={sc.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-paper px-2.5 py-2 shadow-border"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="mr-1.5 inline-block rounded bg-paper-2 px-1.5 py-0.5 text-[10px] font-medium text-stone">
+                              {sc.label}
+                            </span>
+                            <code className="break-all font-mono text-xs text-ink">
+                              {sc.command}
+                            </code>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {sc.href ? (
+                              <Button asChild size="sm" variant="ghost">
+                                <a href={sc.href} target="_blank" rel="noreferrer">
+                                  {t("connect.openUrl")} <ArrowUpRight className="ml-0.5 size-3" />
+                                </a>
+                              </Button>
+                            ) : null}
+                            <CopyButton text={sc.command} label={t("common.copy")} />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
                 {m.mode === "spa" ? (
                   <>
                     <Hint text={!ready ? gate : undefined}>

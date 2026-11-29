@@ -169,10 +169,26 @@ describe("nodeFacets", () => {
     );
   });
 
-  it("narrows status by search", () => {
+  it("narrows status by search and aggregates tag facets", () => {
     const bySearch = nodeFacets(rows, { q: "darwin" });
     assert.equal(bySearch.status.find((s) => s.value === "all")?.count, 3);
     assert.equal(bySearch.status.find((s) => s.value === "online")?.count, 1);
+
+    const tagged = [
+      node({ id: "t1", name: "gpu-1", status: "online", tags: ["GPU", "prod"] }),
+      node({ id: "t2", name: "gpu-2", status: "offline", tags: ["gpu"] }),
+      node({ id: "t3", name: "nas", status: "online", tags: ["home"] }),
+    ];
+    const tf = nodeFacets(tagged, { tag: "gpu" });
+    assert.equal(tf.status.find((s) => s.value === "all")?.count, 2);
+    assert.deepEqual(
+      tf.tags.map((x) => [x.value, x.count]),
+      [
+        ["GPU", 2],
+        ["home", 1],
+        ["prod", 1],
+      ],
+    );
   });
 });
 

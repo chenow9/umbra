@@ -44,6 +44,7 @@ func main() {
 	stateFile := flag.String("state", "", "热升级恢复的状态文件")
 	pprofAddr := flag.String("pprof", envOr("UMBRA_PPROF", "off"), "pprof 监听，默认关闭；只允许回环或 Unix")
 	reset2FA := flag.Bool("reset-2fa", false, "离线重置控制台 2FA（须先停止守护进程）")
+	binURL := flag.String("bin-url", envOr("UMBRA_BIN_URL", ""), "可选：节点/访问端二进制下载基址（默认使用 GitHub Releases）")
 	hideNodeToken := flag.Bool("hide-node-token", false, "隐藏节点进程命令行中的凭证（使用文件或环境变量）")
 	if value := os.Getenv("UMBRA_HIDE_NODE_TOKEN"); value != "" {
 		parsed, err := strconv.ParseBool(value)
@@ -165,6 +166,7 @@ func main() {
 	con.HideNodeToken = *hideNodeToken
 	con.CAFile = bundle.CAFile
 	con.NodeBin = envOr("UMBRA_NODE_BIN", "/usr/local/bin/umbra-node")
+	con.BinURL = strings.TrimRight(strings.TrimSpace(*binURL), "/")
 	con.UIDir = *ui
 	con.UIUpstream = os.Getenv("UMBRA_UI_UPSTREAM")
 	if con.UIUpstream == "" && os.Getenv("GROK_AGENT") != "" {

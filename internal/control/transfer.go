@@ -59,11 +59,12 @@ type ConfigBundle struct {
 }
 
 type ExportNode struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Comment string `json:"comment,omitempty"`
-	OS      string `json:"os,omitempty"`
-	Arch    string `json:"arch,omitempty"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Comment string   `json:"comment,omitempty"`
+	OS      string   `json:"os,omitempty"`
+	Arch    string   `json:"arch,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
 }
 
 type ExportService struct {
@@ -230,6 +231,7 @@ type plannedNode struct {
 	comment     string
 	os          string
 	arch        string
+	tags        []string
 	neverExpire bool
 	view        previewNode
 	services    []plannedService
@@ -290,8 +292,12 @@ func (c *Console) exportBundleLocked(sel []exportNodeSel) (*ConfigBundle, error)
 		if n == nil {
 			return nil, fmt.Errorf("节点不存在")
 		}
+		var nodeTags []string
+		if len(n.Tags) > 0 {
+			nodeTags = append([]string(nil), n.Tags...)
+		}
 		nodes = append(nodes, ExportNode{
-			ID: n.ID, Name: n.Name, Comment: n.Comment, OS: n.OS, Arch: n.Arch,
+			ID: n.ID, Name: n.Name, Comment: n.Comment, OS: n.OS, Arch: n.Arch, Tags: nodeTags,
 		})
 		owned := map[string]*mapRec{}
 		for _, m := range c.maps {
@@ -772,6 +778,7 @@ func (c *Console) buildPlanLocked(bundle ConfigBundle, bindings []importBinding)
 			continue
 		}
 		seenBind[originID] = struct{}{}
+		normTags, _ := normalizeNodeTags(src.Tags)
 		pn := plannedNode{
 			originID:    originID,
 			action:      strings.TrimSpace(b.Action),
@@ -779,6 +786,7 @@ func (c *Console) buildPlanLocked(bundle ConfigBundle, bindings []importBinding)
 			comment:     strings.TrimSpace(firstNonEmpty(b.Comment, src.Comment)),
 			os:          firstNonEmpty(strings.TrimSpace(b.OS), src.OS),
 			arch:        firstNonEmpty(strings.TrimSpace(b.Arch), src.Arch),
+			tags:        normTags,
 			neverExpire: b.NeverExpire,
 		}
 		pn.view = previewNode{
@@ -1131,9 +1139,13 @@ func (c *Console) restoreConfigLocked(s configSnap) {
 	c.instanceID = s.instanceID
 }
 
-func (c *Console) mintNodeLocked(name, comment, os, arch string, neverExpire bool) (*nodeRec, string, error) {
+func (c *Console) mintNodeLocked(name, comment, os, arch string, tags []string, neverExpire bool) (*nodeRec, string, error) {
 	name = strings.TrimSpace(name)
 	if err := checkNodeIdentity(name, comment); err != nil {
+		return nil, "", err
+	}
+	normTags, err := normalizeNodeTags(tags)
+	if err != nil {
 		return nil, "", err
 	}
 	os, arch = nodePlatform(os, arch)
@@ -1148,7 +1160,7 @@ func (c *Console) mintNodeLocked(name, comment, os, arch string, neverExpire boo
 	until := lifetimeUntil(neverExpire)
 	rec := &nodeRec{
 		ID: id, Name: name, Comment: strings.TrimSpace(comment),
-		OS: os, Arch: arch, TokenHash: hash, TokenUntil: until, TokenNoExpiry: neverExpire,
+		OS: os, Arch: arch, Tags: normTags, TokenHash: hash, TokenUntil: until, TokenNoExpiry: neverExpire,
 		Status: "offline", Enabled: true, Created: time.Now(), revealed: plain,
 	}
 	c.nodes[id] = rec
@@ -1177,7 +1189,7 @@ func (c *Console) applyImportLocked(bundle ConfigBundle, bindings []importBindin
 	for _, n := range plan.nodes {
 		switch n.action {
 		case "create":
-			rec, plain, err := c.mintNodeLocked(n.name, n.comment, n.os, n.arch, n.neverExpire)
+			rec, plain, err := c.mintNodeLocked(n.name, n.comment, n.os, n.arch, n.tags, n.neverExpire)
 			if err != nil {
 				rollback()
 				return nil, nil, err

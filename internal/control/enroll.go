@@ -721,6 +721,7 @@ func (c *Console) enrollFields(nodeID, token, platform, arch string) (map[string
 		"listen":        c.Listen,
 		"caURL":         "/v1/ca",
 		"caPem":         c.caPEM(),
+		"binUrl":        c.BinURL,
 		"hideNodeToken": c.HideNodeToken,
 	}, nil
 }

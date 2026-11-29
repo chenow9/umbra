@@ -40,6 +40,7 @@ type Console struct {
 	Listen           string
 	CAFile           string
 	NodeBin          string
+	BinURL           string
 	UIDir            string
 	UIUpstream       string
 	SkipAuth         bool
@@ -98,6 +99,7 @@ type ownerSess struct {
 
 type nodeRec struct {
 	ID, Name, Comment, OS, Arch, Version, Addr, Status string
+	Tags                                               []string  `json:"tags,omitempty"`
 	Token                                              string    `json:"token,omitempty"`
 	TokenHash                                          string    `json:"token_hash,omitempty"`
 	TokenUntil                                         time.Time `json:"token_until,omitempty"`

@@ -15,6 +15,8 @@ export const ARCHS: { id: Arch; label: string }[] = [
 
 export const DOCKERHUB_GATE = "chenow9/umbrad";
 export const DOCKERHUB_NODE = "chenow9/umbra-node";
+export const DEFAULT_BIN_BASE_URL =
+  "https://github.com/chenow9/umbra/releases/latest/download";
 
 const visitorTicket = "umbra_vis_…";
 const visitorServer = "gate.example.com:4400";
@@ -930,4 +932,210 @@ export function portableVisitorCommand(command: string, platform: Platform, arch
     .replace(/^umbra-visit(?=\s)/, () => executable)
     .replace(/--tls-ca \/etc\/umbra\/ca\.crt(?=\s|$)/, "--tls-ca ./ca.crt");
   return platform === "windows" ? run : `chmod +x ./${binary}\n${run}`;
+}
+
+/** Rootless user-space install & run command for umbra-visit (no sudo / Administrator). */
+export function visitorUserInstall(
+  platform: Exclude<Platform, "docker">,
+  arch: Arch,
+  command?: string,
+): string {
+  const bin = binaryName("umbra-visit", platform, arch);
+  const baseCmd = (command ?? visitorRunCommand()).trim();
+  if (platform === "windows") {
+    const args = baseCmd
+      .replace(/^umbra-visit(?=\s)/, "")
+      .trim()
+      .replace(/--tls-ca \/etc\/umbra\/ca\.crt(?=\s|$)/, '--tls-ca "$ca"');
+    return `# 可在普通 PowerShell 中执行（无需管理员权限）。
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $env:LOCALAPPDATA 'Umbra'
+$app = Join-Path $root 'bin'
+$dir = Join-Path $root 'visit'
+New-Item -ItemType Directory -Force $app, $dir | Out-Null
+$exe = Join-Path $app 'umbra-visit.exe'
+$ca = Join-Path $dir 'ca.crt'
+Copy-Item -Force '.\\${bin}' $exe
+Unblock-File -LiteralPath $exe -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath '.\\ca.crt') { Copy-Item -Force '.\\ca.crt' $ca }
+& $exe ${args}
+`;
+  }
+  const runUnix = baseCmd
+    .replace(/^umbra-visit(?=\s)/, '"$HOME/.local/bin/umbra-visit"')
+    .replace(/--tls-ca \/etc\/umbra\/ca\.crt(?=\s|$)/, '--tls-ca "$HOME/.umbra/visit/ca.crt"');
+  const unquarantine =
+    platform === "darwin"
+      ? 'xattr -d com.apple.quarantine "$HOME/.local/bin/umbra-visit" >/dev/null 2>&1 || true\n'
+      : "";
+  return `# 在当前目录放置 ${bin} 与 ca.crt 后执行（无需 root 权限）。
+set -eu
+umask 077
+mkdir -p "$HOME/.local/bin" "$HOME/.umbra/visit"
+cp ${shSingleQuote(`./${bin}`)} "$HOME/.local/bin/umbra-visit.tmp"
+chmod 755 "$HOME/.local/bin/umbra-visit.tmp"
+mv -f "$HOME/.local/bin/umbra-visit.tmp" "$HOME/.local/bin/umbra-visit"
+${unquarantine}if [ -f ./ca.crt ]; then cp ./ca.crt "$HOME/.umbra/visit/ca.crt" && chmod 600 "$HOME/.umbra/visit/ca.crt"; fi
+${runUnix}
+`;
+}
+
+/**
+ * Inject an idempotent binary download step right before installation/execution
+ * when the matching binary is not yet present in the current directory.
+ */
+export function withBinaryAutoDownload(
+  script: string,
+  platform: Exclude<Platform, "docker">,
+  arch: Arch,
+  kind: "umbra-node" | "umbra-visit" = "umbra-node",
+  baseURL?: string,
+): string {
+  const bin = binaryName(kind, platform, arch);
+  const base = (baseURL?.trim() || DEFAULT_BIN_BASE_URL).replace(/\/+$/, "");
+  const url = `${base}/${bin}`;
+  if (platform === "windows") {
+    const dl = `if (-not (Test-Path -LiteralPath ${psSingleQuote(`.\\${bin}`)})) {
+  Write-Host ${psSingleQuote(`正在下载 ${bin}...`)}
+  Invoke-WebRequest -Uri ${psSingleQuote(url)} -OutFile ${psSingleQuote(`.\\${bin}`)}
+}`;
+    if (script.includes("$ErrorActionPreference = 'Stop'\n")) {
+      return script.replace(
+        "$ErrorActionPreference = 'Stop'\n",
+        `$ErrorActionPreference = 'Stop'\n${dl}\n`,
+      );
+    }
+    return `${dl}\n${script}`;
+  }
+  const dl = `if [ ! -f ${shSingleQuote(`./${bin}`)} ]; then
+  echo ${shSingleQuote(`正在下载 ${bin}...`)}
+  if command -v curl >/dev/null 2>&1; then
+    curl -fSL ${shSingleQuote(url)} -o ${shSingleQuote(`./${bin}`)}
+  elif command -v wget >/dev/null 2>&1; then
+    wget -O ${shSingleQuote(`./${bin}`)} ${shSingleQuote(url)}
+  else
+    echo ${shSingleQuote(`缺少 curl 或 wget，请手动下载 ${bin} 后重试。`)} >&2
+    exit 1
+  fi
+fi`;
+  if (script.includes("set -eu\n")) {
+    return script.replace("set -eu\n", `set -eu\n${dl}\n`);
+  }
+  return `${dl}\n${script}`;
+}
+
+/** Per-node uninstall command that leaves all other nodes and legacy installs untouched. */
+export function nodeUninstallCmd(
+  mode: "docker" | "user" | "bin",
+  platform: Exclude<Platform, "docker">,
+  nodeID: string,
+): string {
+  const names = nodeInstallNames(nodeID);
+  if (mode === "docker") {
+    return `# 仅停止并清理当前节点容器与凭证目录，不影响其他节点。
+docker rm -f ${names.container} >/dev/null 2>&1 || true
+rm -rf "${names.dockerDir}"
+`;
+  }
+  if (mode === "user") {
+    if (platform === "windows") {
+      return `# 在普通 PowerShell 中执行（无需管理员权限），仅卸载当前节点。
+$ErrorActionPreference = 'Stop'
+$data = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'Umbra') 'nodes') '${names.key}'
+$pidFile = Join-Path $data 'node.pid'
+if (Test-Path -LiteralPath $pidFile) {
+  $oldPid = (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if ($oldPid -match '^\\d+$') { Stop-Process -Id ([int]$oldPid) -Force -ErrorAction SilentlyContinue }
+}
+Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name '${names.winService}' -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $data) { Remove-Item -Recurse -Force -LiteralPath $data }
+Write-Host '已卸载节点 ${names.key}（如无其他节点，可手动删除 %LOCALAPPDATA%\\Umbra\\bin\\umbra-node.exe）。'
+`;
+    }
+    if (platform === "darwin") {
+      return `# 无需管理员权限，仅停止并清理当前节点。
+set -eu
+DIR="$HOME/.umbra/nodes/${names.key}"
+PLIST="$HOME/Library/LaunchAgents/${names.label}.plist"
+launchctl bootout "gui/$(id -u)/${names.label}" >/dev/null 2>&1 || true
+rm -f "$PLIST"
+if [ -f "$DIR/node.pid" ]; then
+  old_pid="$(cat "$DIR/node.pid" 2>/dev/null || true)"
+  if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then kill "$old_pid" 2>/dev/null || true; fi
+fi
+rm -rf "$DIR"
+echo '已卸载节点 ${names.key}（如无其他节点，可手动删除 $HOME/.local/bin/umbra-node）。'
+`;
+    }
+    return `# 无需 root 权限，仅停止并清理当前节点。
+set -eu
+DIR="$HOME/.umbra/nodes/${names.key}"
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  systemctl --user disable --now ${names.unit} >/dev/null 2>&1 || true
+  rm -f "$HOME/.config/systemd/user/${names.unit}.service"
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+fi
+if [ -f "$DIR/node.pid" ]; then
+  old_pid="$(cat "$DIR/node.pid" 2>/dev/null || true)"
+  if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then kill "$old_pid" 2>/dev/null || true; fi
+fi
+rm -rf "$DIR"
+echo '已卸载节点 ${names.key}（如无其他节点，可手动删除 $HOME/.local/bin/umbra-node）。'
+`;
+  }
+  // System service mode ("bin")
+  if (platform === "windows") {
+    return `# 请在管理员 PowerShell 中执行，仅卸载当前节点服务。
+$ErrorActionPreference = 'Stop'
+$serviceName = '${names.winService}'
+$data = Join-Path (Join-Path (Join-Path $env:ProgramData 'Umbra') 'nodes') '${names.key}'
+$service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+if ($service) {
+  if ($service.Status -ne 'Stopped') { Stop-Service -Name $serviceName -Force }
+  $service.Dispose()
+  sc.exe delete $serviceName | Out-Null
+}
+if (Test-Path -LiteralPath $data) { Remove-Item -Recurse -Force -LiteralPath $data }
+Write-Host '已卸载系统服务 ${names.winService}。'
+`;
+  }
+  if (platform === "darwin") {
+    return `# 需要管理员权限，仅卸载当前节点服务。
+set -eu
+sudo launchctl bootout system/${names.label} >/dev/null 2>&1 || true
+sudo rm -f ${names.plist} ${names.runner}
+sudo rm -rf ${names.darwinDir}
+echo "已卸载系统服务 ${names.label}。"
+`;
+  }
+  return `# 需要 root / sudo 权限，仅卸载当前节点服务。
+set -eu
+sudo systemctl disable --now ${names.unit} >/dev/null 2>&1 || true
+sudo rm -f /etc/systemd/system/${names.unit}.service
+sudo systemctl daemon-reload
+sudo rm -rf ${names.linuxDir}
+echo "已卸载系统服务 ${names.unit}。"
+`;
+}
+
+/** One-shot self-check command invoking `umbra-node doctor` against an installed node. */
+export function nodeDoctorCmd(
+  mode: "user" | "bin",
+  platform: Exclude<Platform, "docker">,
+  nodeID: string,
+): string {
+  const names = nodeInstallNames(nodeID);
+  if (mode === "user") {
+    if (platform === "windows") {
+      return `$d = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'Umbra') 'nodes') '${names.key}'; & (Join-Path (Join-Path $env:LOCALAPPDATA 'Umbra') 'bin\\umbra-node.exe') doctor --server (Select-String -Path (Join-Path $d 'run.ps1') -Pattern '--server ''([^'']+)''' | ForEach-Object { $_.Matches[0].Groups[1].Value }) --tls-ca (Join-Path $d 'ca.crt') --token-file (Join-Path $d 'node.token')`;
+    }
+    return `DIR="$HOME/.umbra/nodes/${names.key}"; "$HOME/.local/bin/umbra-node" doctor --server "$(cat "$DIR/server")" --tls-ca "$DIR/ca.crt" --token-file "$DIR/node.token"`;
+  }
+  if (platform === "windows") {
+    return `$d = Join-Path (Join-Path (Join-Path $env:ProgramData 'Umbra') 'nodes') '${names.key}'; & (Join-Path (Join-Path $env:ProgramFiles 'Umbra') 'umbra-node.exe') doctor --tls-ca (Join-Path $d 'ca.crt') --token-file (Join-Path $d 'node.token') --server <入口地址:4400>`;
+  }
+  if (platform === "darwin") {
+    return `sudo /usr/local/bin/umbra-node doctor --server "$(sudo cat ${names.darwinDir}/server)" --tls-ca ${names.darwinDir}/ca.crt --token-file ${names.darwinDir}/node.token`;
+  }
+  return `sudo sh -c '. ${names.linuxDir}/node.env && /usr/local/bin/umbra-node doctor --server "$UMBRA_SERVER" --tls-ca ${names.linuxDir}/ca.crt --token "$UMBRA_TOKEN"'`;
 }

@@ -143,7 +143,7 @@ function LiveBadge() {
   return (
     <span
       className={cn(
-        "hidden items-center gap-1.5 rounded-full px-2 py-1 text-xs tracking-wide uppercase sm:inline-flex",
+        "hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-xs tracking-wide uppercase sm:inline-flex",
         connected ? "text-ink-soft" : "text-stone",
       )}
       title={connected ? t("shell.liveOnTitle") : t("shell.liveOffTitle")}

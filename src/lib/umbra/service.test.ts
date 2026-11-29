@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  SERVICE_PRESETS,
   needsPublicConfirm,
   serviceCanConnect,
+  serviceConnectShortcuts,
   serviceGateReason,
   serviceState,
   serviceSummary,
@@ -122,4 +124,38 @@ test("a failed probe requests attention but does not prevent retrying or connect
   assert.equal(serviceState(failed).kind, "attention");
   assert.equal(serviceCanConnect(failed), true);
   assert.equal(serviceCanConnect({ ...failed, nodeStatus: "offline" }), false);
+});
+
+test("service presets and connect shortcuts cover common TCP protocols", () => {
+  assert.ok(SERVICE_PRESETS.some((p) => p.id === "ssh" && p.localPort === 22));
+  assert.ok(SERVICE_PRESETS.some((p) => p.id === "postgres" && p.localPort === 5432));
+
+  const sshShortcuts = serviceConnectShortcuts({
+    ...ready,
+    mode: "public",
+    localPort: 22,
+    entryAddress: "gate.example.com:20022",
+  });
+  assert.equal(sshShortcuts[0]?.command, "ssh root@gate.example.com -p 20022");
+
+  const webShortcuts = serviceConnectShortcuts({
+    ...ready,
+    name: "admin-web",
+    mode: "spa",
+    localPort: 8080,
+    entryAddress: "gate.example.com:18080",
+  });
+  assert.equal(webShortcuts[0]?.command, "http://gate.example.com:18080");
+  assert.equal(webShortcuts[0]?.href, "http://gate.example.com:18080");
+
+  const pgShortcuts = serviceConnectShortcuts({
+    ...ready,
+    name: "db",
+    mode: "public",
+    localPort: 5432,
+    entryAddress: "[::1]:15432",
+  });
+  assert.equal(pgShortcuts[0]?.command, "psql -h ::1 -p 15432 -U postgres");
+
+  assert.deepEqual(serviceConnectShortcuts({ ...ready, proto: "udp", mode: "public", entryAddress: "gate:53" }), []);
 });
