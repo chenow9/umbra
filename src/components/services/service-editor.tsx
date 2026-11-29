@@ -59,14 +59,14 @@ function RateLimitField({ value, onChange }: { value: string; onChange: (next: s
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <Label htmlFor={id}>{t("editor.rate")}</Label>
-      <div className="flex h-11 min-w-0 overflow-hidden rounded-md bg-paper shadow-border focus-within:ring-2 focus-within:ring-pine/35">
+      <div className="flex h-10 min-w-0 overflow-hidden rounded-md bg-paper shadow-border focus-within:ring-2 focus-within:ring-pine/35">
         <Input
           id={id}
           inputMode="decimal"
           value={draft}
           aria-describedby={hintId}
           placeholder="0"
-          className="h-11 rounded-none shadow-none focus-visible:ring-0"
+          className="h-10 rounded-none shadow-none focus-visible:ring-0"
           onChange={(e) => commit(e.target.value, unit)}
         />
         <Select

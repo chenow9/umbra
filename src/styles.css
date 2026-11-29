@@ -1,8 +1,8 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
 @theme inline {
   --font-sans: "IBM Plex Sans", "Source Han Sans SC", "Noto Sans SC", system-ui, sans-serif;
-  --font-serif: "Instrument Serif", "Songti SC", "Noto Serif SC", Georgia, serif;
   --font-mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 
   --color-paper: var(--paper);
@@ -13,6 +13,7 @@
   --color-line: var(--line);
   --color-pine: var(--pine);
   --color-pine-fg: var(--pine-fg);
+  --color-pine-soft: var(--pine-soft);
   --color-primary: var(--primary);
   --color-primary-fg: var(--primary-fg);
   --color-primary-hover: var(--primary-hover);
@@ -20,6 +21,9 @@
   --color-live: var(--live);
   --color-amber: var(--amber);
   --color-rose: var(--rose);
+  --color-overlay: var(--overlay);
+  --color-chart-in: var(--chart-in);
+  --color-chart-out: var(--chart-out);
 
   --color-background: var(--paper);
   --color-foreground: var(--ink);
@@ -29,15 +33,15 @@
   --color-muted-foreground: var(--stone);
   --color-border: var(--line);
   --color-input: var(--line);
-  --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-fg);
   --color-secondary: var(--paper-2);
   --color-secondary-foreground: var(--ink);
   --color-accent: var(--pine);
   --color-accent-foreground: var(--pine-fg);
   --color-destructive: var(--rose);
-  --color-destructive-foreground: var(--pine-fg);
-  --color-ring: var(--primary);
+  --color-destructive-bg: var(--destructive-bg);
+  --color-destructive-foreground: var(--destructive-fg);
+  --color-ring: var(--pine);
 
   --radius-xs: 4px;
   --radius-sm: 6px;
@@ -49,6 +53,27 @@
 
 @utility shadow-border {
   --tw-shadow: var(--shadow-border);
+  box-shadow:
+    var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
+    var(--tw-ring-shadow), var(--tw-shadow);
+}
+
+@utility shadow-card {
+  --tw-shadow: var(--shadow-card);
+  box-shadow:
+    var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
+    var(--tw-ring-shadow), var(--tw-shadow);
+}
+
+@utility shadow-popover {
+  --tw-shadow: var(--shadow-popover);
+  box-shadow:
+    var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
+    var(--tw-ring-shadow), var(--tw-shadow);
+}
+
+@utility shadow-dialog {
+  --tw-shadow: var(--shadow-dialog);
   box-shadow:
     var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
     var(--tw-ring-shadow), var(--tw-shadow);
@@ -70,12 +95,18 @@ html[data-theme="yueying"] {
   --chrome-hover: #f1f5f9;
   --chrome-line: #e2e8f0;
   --chrome-subtle: #cbd5e1;
-  --pine: #0f172a;
+  --pine: #2563eb;
   --pine-fg: #ffffff;
-  --moss: #334155;
+  --pine-soft: #eff6ff;
+  --moss: #1d4ed8;
   --live: #047857;
   --amber: #b45309;
   --rose: #dc2626;
+  --destructive-bg: #dc2626;
+  --destructive-fg: #ffffff;
+  --overlay: rgba(15, 23, 42, 0.38);
+  --chart-in: #2563eb;
+  --chart-out: #0d9488;
   --signal: #0f172a;
   --signal-fg: #ffffff;
   --primary: #0f172a;
@@ -84,6 +115,13 @@ html[data-theme="yueying"] {
   --eclipse-fill: #0f172a;
   --eclipse-shadow: #ffffff;
   --shadow-border: 0 0 0 1px var(--line);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px var(--line);
+  --shadow-popover:
+    0 10px 28px -6px rgba(15, 23, 42, 0.12), 0 4px 10px -4px rgba(15, 23, 42, 0.06),
+    0 0 0 1px var(--line);
+  --shadow-dialog:
+    0 24px 56px -12px rgba(15, 23, 42, 0.18), 0 8px 20px -6px rgba(15, 23, 42, 0.08),
+    0 0 0 1px var(--line);
 }
 html[data-theme="moye"] {
   color-scheme: dark;
@@ -102,10 +140,16 @@ html[data-theme="moye"] {
   --chrome-subtle: #30363d;
   --pine: #58a6ff;
   --pine-fg: #090c10;
+  --pine-soft: rgba(88, 166, 255, 0.12);
   --moss: #79c0ff;
   --live: #3fb950;
   --amber: #d29922;
   --rose: #f85149;
+  --destructive-bg: #da3633;
+  --destructive-fg: #ffffff;
+  --overlay: rgba(1, 4, 9, 0.72);
+  --chart-in: #58a6ff;
+  --chart-out: #2dd4bf;
   --signal: #f0f6fc;
   --signal-fg: #090c10;
   --primary: #f0f6fc;
@@ -114,6 +158,9 @@ html[data-theme="moye"] {
   --eclipse-fill: #f0f6fc;
   --eclipse-shadow: #0d1117;
   --shadow-border: 0 0 0 1px var(--line);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--line);
+  --shadow-popover: 0 12px 32px -4px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--chrome-subtle);
+  --shadow-dialog: 0 24px 64px -8px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--chrome-subtle);
 }
 
 @layer base {
@@ -171,32 +218,58 @@ html[data-theme="moye"] {
 
 /* Network workspace: a single visual system across navigation, services and tools. */
 .network-masthead {
-  background: var(--chrome);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: color-mix(in srgb, var(--chrome) 92%, transparent);
+  backdrop-filter: blur(10px);
   color: var(--chrome-fg);
   border-bottom: 1px solid var(--chrome-line);
 }
 .network-masthead-inner {
   max-width: 1440px;
-  min-height: 84px;
-  padding: 0 48px;
+  min-height: 60px;
+  padding: 0 40px;
   margin: auto;
   display: flex;
   align-items: center;
-  gap: 64px;
+  gap: 32px;
 }
 .network-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 34px;
+  gap: 9px;
+  font-size: 21px;
   font-weight: 650;
-  letter-spacing: -1.8px;
+  letter-spacing: -0.6px;
 }
 .eclipse-mark {
   display: block;
-  width: 29px;
-  height: 29px;
+  width: 22px;
+  height: 22px;
   flex-shrink: 0;
+}
+.shell-icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--chrome-muted);
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+.shell-icon-button:hover {
+  background: var(--chrome-hover);
+  color: var(--chrome-fg);
+}
+.shell-icon-button:focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
 }
 .network-masthead .text-ink-soft,
 .network-masthead .text-stone {
@@ -210,19 +283,21 @@ html[data-theme="moye"] {
 }
 .network-nav {
   display: flex;
-  gap: 8px;
+  gap: 4px;
 }
 .network-nav-item {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 10px 20px;
+  gap: 7px;
+  padding: 7px 14px;
   color: var(--chrome-muted);
-  font-size: 14px;
-  border-radius: 99px;
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  border-radius: 8px;
   transition:
-    background 0.2s,
-    color 0.2s;
+    background 0.15s ease,
+    color 0.15s ease;
 }
 .network-nav-item:hover {
   color: var(--chrome-fg);
@@ -234,10 +309,7 @@ html[data-theme="moye"] {
 }
 .network-nav-item:focus-visible {
   outline: 2px solid var(--pine);
-  outline-offset: 4px;
-}
-.network-masthead .network-nav-item:focus-visible {
-  outline-color: var(--primary);
+  outline-offset: 3px;
 }
 .mobile-navigation {
   display: none;
@@ -247,20 +319,15 @@ html[data-theme="moye"] {
 }
 .network-context-inner {
   max-width: 1440px;
-  min-height: 72px;
+  min-height: 60px;
   margin: auto;
-  padding: 16px 48px;
+  padding: 20px 40px 14px;
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 20px;
 }
 .network-context-inner > :first-child {
   flex: 1;
-}
-.network-context-inner > button,
-.network-context-inner > a {
-  border-radius: 99px;
-  padding-inline: 22px;
 }
 .network-telemetry {
   display: flex;
@@ -284,7 +351,7 @@ html[data-theme="moye"] {
 .network-main {
   width: 100%;
   max-width: 1440px;
-  padding: 0 48px 80px;
+  padding: 0 40px 80px;
   margin: auto;
 }
 .service-view-tabs {
@@ -409,25 +476,25 @@ html[data-theme="moye"] {
 }
 @media (max-width: 639px) {
   .network-masthead-inner {
-    min-height: 68px;
-    padding-inline: 20px;
+    min-height: 56px;
+    padding-inline: 16px;
   }
   .network-brand {
-    font-size: 30px;
+    font-size: 20px;
   }
   .desktop-navigation {
     display: none;
   }
   .network-context-inner {
-    min-height: 64px;
-    padding: 12px 20px;
+    min-height: 56px;
+    padding: 14px 16px 10px;
     gap: 12px;
   }
   .network-telemetry {
     display: none;
   }
   .network-main {
-    padding: 0 20px 112px;
+    padding: 0 16px 112px;
   }
   .service-view-tabs {
     gap: 0;
@@ -473,14 +540,16 @@ html[data-theme="moye"] {
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 34px;
   color: var(--chrome-muted);
-  font-size: 11px;
-  padding: 9px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 0 10px;
   border: 1px solid var(--chrome-line);
   border-radius: 8px;
   transition:
-    background 0.15s,
-    color 0.15s;
+    background 0.15s ease,
+    color 0.15s ease;
 }
 .quick-launch-trigger:hover {
   background: var(--chrome-hover);
@@ -705,9 +774,9 @@ html[data-theme="moye"] {
 }
 .service-directory {
   overflow: hidden;
-  border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--card);
+  box-shadow: var(--shadow-card);
 }
 .service-directory-row {
   display: flex;
@@ -778,14 +847,22 @@ html[data-theme="moye"] {
   margin-top: 4px;
   color: var(--ink-soft);
 }
-.service-directory-state,
+.service-directory-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  font-size: 12px;
+}
+.service-directory-state small {
+  margin-top: 0;
+}
 .service-directory-action {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
-}
-.service-directory-action {
   justify-content: flex-end;
   color: var(--pine);
   font-weight: 500;
@@ -834,44 +911,35 @@ html[data-theme="moye"] {
   background: var(--amber);
 }
 @media (min-width: 1200px) {
-  .network-masthead {
-    position: sticky;
-    top: 0;
-    z-index: 40;
-  }
-  .network-context {
-    position: sticky;
-    top: 85px;
-    z-index: 30;
-  }
   .topology-layout.has-inspector {
     grid-template-columns: minmax(0, 1fr) 400px;
   }
-  .network-inspector-sheet {
-    top: 169px;
-    bottom: 24px;
-    right: max(48px, calc((100vw - 1440px) / 2 + 48px));
-    width: 400px;
-    max-width: 400px;
-    border: 1px solid var(--line);
+  .network-inspector-pane {
+    position: sticky;
+    top: 76px;
+    max-height: calc(100dvh - 96px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     border-radius: 16px;
-    z-index: 35;
+    background: var(--card);
+    box-shadow: var(--shadow-card);
     padding: 20px;
   }
-  .network-inspector-sheet .service-sheet-heading {
+  .network-inspector-pane .service-sheet-heading {
     margin: -20px -20px 18px;
-    padding: 24px 40px 20px 22px;
+    padding: 22px 44px 18px 22px;
   }
-  .network-inspector-sheet .service-sheet-heading h2 {
-    font-size: 24px;
+  .network-inspector-pane .service-sheet-heading h2 {
+    font-size: 22px;
   }
-  .network-inspector-sheet .connection-task-tabs {
+  .network-inspector-pane .connection-task-tabs {
     margin-bottom: 16px;
   }
-  .network-inspector-sheet .connection-status-panel {
+  .network-inspector-pane .connection-status-panel {
     padding: 12px;
   }
-  .network-inspector-sheet .connection-status-panel p {
+  .network-inspector-pane .connection-status-panel p {
     font-size: 12px;
   }
 }
@@ -937,9 +1005,9 @@ html[data-theme="moye"] {
   width: 180px;
   max-width: 100%;
   min-width: 0;
-  height: 48px;
+  height: 40px;
   padding: 0 12px;
-  background: transparent;
+  background: var(--card);
   border: 1px solid var(--line);
   border-radius: 8px;
   transition: border-color 0.15s;
@@ -971,10 +1039,9 @@ html[data-theme="moye"] {
   z-index: 60;
   width: 340px;
   max-width: calc(100vw - 32px);
-  border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--card);
-  box-shadow: 0 16px 48px #0002;
+  box-shadow: var(--shadow-popover);
   overflow: hidden;
 }
 .observation-scope-search {
@@ -1096,9 +1163,9 @@ html[data-theme="moye"] {
 
 .node-directory {
   overflow: hidden;
-  border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--card);
+  box-shadow: var(--shadow-card);
 }
 .node-directory-row {
   display: flex;
@@ -1173,9 +1240,9 @@ html[data-theme="moye"] {
 
 .traffic-breakdown {
   overflow: hidden;
-  border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--card);
+  box-shadow: var(--shadow-card);
 }
 .traffic-breakdown li + li {
   border-top: 1px solid var(--line);
@@ -1230,7 +1297,8 @@ html[data-theme="moye"] {
 /* The authentication entry shares the console's eclipse, daylight/dark palette and type. */
 .auth-page { min-height: 100svh; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); }
 .auth-header { width: min(1240px, 100%); margin: 0 auto; padding: 28px 40px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.auth-header .network-brand { font-size: 30px; }
+.auth-header .network-brand { font-size: 26px; letter-spacing: -0.9px; }
+.auth-header .eclipse-mark { width: 26px; height: 26px; }
 .auth-preferences { display: flex; align-items: center; gap: 10px; }
 .auth-language {
   position: relative;
@@ -1303,7 +1371,33 @@ html[data-theme="moye"] {
   box-shadow: 0 0 0 12px color-mix(in srgb, var(--ink) 4%, transparent), 0 0 0 24px color-mix(in srgb, var(--ink) 2%, transparent);
 }
 .auth-network-hub svg { display: block; width: 82px; height: 82px; }
-.auth-network-pulse { position: absolute; left: 28%; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--live); }
+.auth-network-pulse {
+  position: absolute;
+  left: 14%;
+  top: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--live);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 22%, transparent);
+  animation: auth-pulse-travel 3.6s ease-in-out infinite;
+}
+@keyframes auth-pulse-travel {
+  0% {
+    left: 14%;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    left: 84%;
+    opacity: 0;
+  }
+}
 .auth-features { margin-top: auto; }
 .auth-features > div { display: flex; align-items: center; gap: 13px; padding: 15px 0; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-soft); }
 .auth-feature-number { font: 10px var(--font-mono); color: var(--stone); margin-right: 4px; }

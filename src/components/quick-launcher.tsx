@@ -50,30 +50,35 @@ export function QuickLauncher() {
   };
   const actions = [
     {
+      id: "add-service" as const,
       value: t("quick.addKeys"),
       label: t("quick.add"),
       icon: Plus,
       to: "/mappings" as const,
     },
     {
+      id: "services" as const,
       value: t("quick.servicesKeys"),
       label: t("nav.services"),
       icon: Layers,
       to: "/mappings" as const,
     },
     {
+      id: "nodes" as const,
       value: t("quick.nodeKeys"),
       label: t("nav.nodes"),
       icon: Radio,
       to: "/nodes" as const,
     },
     {
+      id: "traffic" as const,
       value: t("quick.trafficKeys"),
       label: t("nav.observe"),
       icon: Activity,
       to: "/traffic" as const,
     },
     {
+      id: "settings" as const,
       value: t("quick.systemKeys"),
       label: t("nav.settings"),
       icon: Settings2,
@@ -123,11 +128,13 @@ export function QuickLauncher() {
                     const Icon = action.icon;
                     return (
                       <Command.Item
-                        key={action.value}
+                        key={action.id}
                         value={action.value}
-                        disabled={action.to === "/mappings" && (nodes.isPending || nodes.isError)}
+                        disabled={
+                          action.id === "add-service" && (nodes.isPending || nodes.isError)
+                        }
                         onSelect={() => {
-                          if (action.to !== "/mappings") {
+                          if (action.id !== "add-service") {
                             go(action.to);
                             return;
                           }

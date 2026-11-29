@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AppShell } from "@/components/app-shell";
 import { SubNav } from "@/components/sub-nav";
 import { ThemePicker } from "@/components/theme-picker";
@@ -8,11 +8,16 @@ import { LanguagePicker } from "@/components/language-picker";
 import { AuthPanel } from "@/components/pages/auth-panel";
 import { useI18n } from "@/lib/i18n";
 
-type SettingsTab = "auth" | "locale" | "theme";
+export type SettingsTab = "auth" | "locale" | "theme";
 
 export function SystemPage() {
   const { t } = useI18n();
-  const [tab, setTab] = useState<SettingsTab>("auth");
+  const search = useSearch({ from: "/settings" });
+  const navigate = useNavigate({ from: "/settings" });
+  const tab: SettingsTab = search.tab ?? "auth";
+  const setTab = (next: SettingsTab) => {
+    void navigate({ search: next === "auth" ? {} : { tab: next }, replace: true });
+  };
   return (
     <AppShell title={t("system.title")} description={t("system.description")}>
       <div className="mx-auto flex max-w-3xl flex-col gap-6">

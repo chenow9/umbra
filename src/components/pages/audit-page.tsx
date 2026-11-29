@@ -8,9 +8,11 @@ import { AppShell } from "@/components/app-shell";
 import { EmptyState } from "@/components/empty-state";
 import { SelectField } from "@/components/field";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Pager } from "@/components/ui/pager";
+import { SearchInput } from "@/components/ui/search-input";
+import { DirectorySkeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/lib/i18n";
+import { useDebouncedValue } from "@/lib/use-debounce";
 import { queryAudit } from "@/lib/umbra/api";
 import { formatClock, formatRelative } from "@/lib/umbra/format";
 import {
@@ -26,10 +28,12 @@ import type { AuditItem } from "@/lib/umbra/types";
 export function AuditPage() {
   const { t } = useI18n();
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 220);
+  const effectiveQ = q.trim() === "" ? "" : debouncedQ.trim();
   const [action, setAction] = useState("all");
   const [page, setPage] = useState(1);
   const query = {
-    q: q.trim() || undefined,
+    q: effectiveQ || undefined,
     action: action === "all" ? undefined : action,
     page,
     size: PAGE_SIZE,
@@ -64,20 +68,18 @@ export function AuditPage() {
     <AppShell title={t("audit.title")} description={t("audit.description")}>
       <ObservabilityNav active="audit" />
       {audit.isPending ? (
-        <p role="status" className="py-10 text-sm text-stone">
-          {t("audit.loading")}
-        </p>
+        <DirectorySkeleton rows={6} label={t("audit.loading")} />
       ) : empty ? (
         <EmptyState icon={ScrollText} title={t("audit.empty")} />
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-end gap-3">
-            <Input
+            <SearchInput
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onValueChange={setQ}
               placeholder={t("audit.searchPh")}
               aria-label={t("audit.search")}
-              className="max-w-sm"
+              containerClassName="w-full max-w-sm"
             />
             <SelectField
               label={t("audit.action")}
@@ -122,7 +124,7 @@ export function AuditPage() {
                   </article>
                 ))}
               </div>
-              <div className="hidden overflow-x-auto rounded-xl bg-card shadow-border md:block">
+              <div className="hidden overflow-x-auto rounded-xl bg-card shadow-card md:block">
                 <table className="w-full min-w-[720px] text-left text-sm">
                   <thead>
                     <tr className="border-b border-line text-xs text-stone">

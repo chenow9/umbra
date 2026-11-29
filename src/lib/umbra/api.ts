@@ -121,6 +121,24 @@ export function confirmTwoFactorEnrollment({ data }: { data: { code: string } })
   );
 }
 
+export function enableTwoFactor({ data }: { data: { password: string } }) {
+  return api<{ ok: true; next: OwnerAuthNext }>("/v1/2fa/enable", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export function disableTwoFactor({
+  data,
+}: {
+  data: { password: string; totp?: string; recoveryCode?: string };
+}) {
+  return api<{ ok: true }>("/v1/2fa/disable", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
 export function replaceTwoFactor({
   data,
 }: {

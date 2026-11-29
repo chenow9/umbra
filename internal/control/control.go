@@ -265,7 +265,7 @@ func New(g *gate.Server, persist string) (*Console, error) {
 		pending:          map[string]*pendingAuth{},
 		authRate:         newAuthRate(),
 		drainCh:          make(chan struct{}),
-		RequireTwoFactor: true,
+		RequireTwoFactor: false,
 		revoked:          map[string]struct{}{},
 		rateBy:           map[string][2]int64{},
 		bpsBy:            map[string][2]float64{},
@@ -672,8 +672,10 @@ func (c *Console) load() error {
 		c.authEpoch++
 		if c.ownerHash != "" && !c.twoFactor.Confirmed {
 			c.migratedFromV1 = true
-			if err := c.ensureMigrationCodeLocked(); err != nil {
-				return err
+			if c.RequireTwoFactor {
+				if err := c.ensureMigrationCodeLocked(); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -1144,7 +1146,7 @@ func (c *Console) sessionValidLocked(s *ownerSess, now time.Time) bool {
 	if s.AuthEpoch != c.authEpoch {
 		return false
 	}
-	if c.RequireTwoFactor && !s.MFA {
+	if c.twoFactorActiveLocked() && !s.MFA {
 		return false
 	}
 	return true

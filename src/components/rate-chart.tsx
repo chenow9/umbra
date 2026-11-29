@@ -118,8 +118,8 @@ export function RateChart({
   useTheme();
   const { t, locale } = useI18n();
   const dl = dateLocale(locale);
-  const live = cssVar("--live", "#047857");
-  const amber = cssVar("--amber", "#b45309");
+  const chartIn = cssVar("--chart-in", "#2563eb");
+  const chartOut = cssVar("--chart-out", "#0d9488");
   const stone = cssVar("--stone", "#5c687c");
   const card = cssVar("--card", "#ffffff");
   const line = cssVar("--line", "#e2e8f0");
@@ -188,9 +188,13 @@ export function RateChart({
         type: "value",
         min: 0,
         max: (extent) => (extent.max > 0 ? extent.max * 1.08 : 1),
+        splitNumber: 4,
         axisLine: { show: false },
         axisTick: { show: false },
-        splitLine: { show: false },
+        splitLine: {
+          show: true,
+          lineStyle: { color: line, type: "dashed", opacity: 0.7 },
+        },
         axisLabel: {
           color: stone,
           fontSize: 11,
@@ -203,9 +207,15 @@ export function RateChart({
           type: "line",
           showSymbol: false,
           sampling: "lttb",
-          lineStyle: { width: 2, color: amber, cap: "round", join: "round" },
-          itemStyle: { color: amber },
-          areaStyle: { color: amber, opacity: 0.28 },
+          lineStyle: { width: 2, color: chartOut, cap: "round", join: "round" },
+          itemStyle: { color: chartOut },
+          areaStyle: {
+            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+              { offset: 0, color: chartOut },
+              { offset: 1, color: "transparent" },
+            ]),
+            opacity: 0.16,
+          },
           data: out,
           z: 1,
         },
@@ -214,14 +224,21 @@ export function RateChart({
           type: "line",
           showSymbol: false,
           sampling: "lttb",
-          lineStyle: { width: 2.5, color: live, cap: "round", join: "round" },
-          itemStyle: { color: live },
+          lineStyle: { width: 2.25, color: chartIn, cap: "round", join: "round" },
+          itemStyle: { color: chartIn },
+          areaStyle: {
+            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+              { offset: 0, color: chartIn },
+              { offset: 1, color: "transparent" },
+            ]),
+            opacity: 0.14,
+          },
           data: inn,
           z: 2,
         },
       ],
     };
-  }, [amber, card, dl, formatTick, inn, ink, line, live, out, range, reduced, stone, t]);
+  }, [card, chartIn, chartOut, dl, formatTick, inn, ink, line, out, range, reduced, stone, t]);
 
   useEffect(() => {
     const el = elRef.current;
@@ -247,8 +264,8 @@ export function RateChart({
       <div className="mb-2 flex h-5 items-center justify-end gap-3">
         {showChart && !loading && !error ? (
           <>
-            <Swatch color="var(--live)" label={t("chart.in")} />
-            <Swatch color="var(--amber)" label={t("chart.out")} />
+            <Swatch color="var(--chart-in)" label={t("chart.in")} />
+            <Swatch color="var(--chart-out)" label={t("chart.out")} />
           </>
         ) : null}
       </div>

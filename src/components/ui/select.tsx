@@ -38,7 +38,7 @@ export function Select({
         id={id}
         aria-label={ariaLabel}
         className={cn(
-          "flex h-11 w-full min-w-0 items-center justify-between gap-2 rounded-md bg-paper px-3 text-left text-sm text-ink shadow-border",
+          "flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-md bg-paper px-3 text-left text-sm text-ink shadow-border transition-shadow",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pine/35",
           "disabled:cursor-not-allowed disabled:opacity-50",
           "data-[placeholder]:text-stone",
@@ -57,9 +57,9 @@ export function Select({
           position="popper"
           sideOffset={4}
           className={cn(
-            "z-[80] max-h-72 overflow-hidden rounded-md bg-card text-ink shadow-border",
+            "z-[80] max-h-72 overflow-hidden rounded-md bg-card text-ink shadow-popover",
             "min-w-[var(--radix-select-trigger-width)] w-max max-w-[min(20rem,calc(100vw-2rem))]",
-            "data-[state=open]:animate-in data-[state=closed]:animate-out",
+            "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95 duration-120",
             contentClassName,
           )}
         >

@@ -1,16 +1,15 @@
 "use client";
 
-import { Activity, ArrowUpRight, Globe2, Layers, Moon, Radio, Sun } from "lucide-react";
+import { Activity, Globe2, Layers, Moon, Radio, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTheme } from "@/components/app-providers";
 import { EclipseMark } from "@/components/eclipse-mark";
 import { LanguageSelect } from "@/components/language-picker";
 import { useI18n } from "@/lib/i18n";
-import { applyTheme, persistTheme } from "@/lib/theme";
 
 export function AuthLayout({ children }: { children: ReactNode }) {
   const { t } = useI18n();
-  const { theme, setTheme } = useTheme();
+  const { theme, setThemePreference } = useTheme();
   return (
     <div className="auth-page">
       <header className="auth-header">
@@ -30,9 +29,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
             title={t(theme === "moye" ? "theme.light" : "theme.dark")}
             onClick={() => {
               const next = theme === "moye" ? "yueying" : "moye";
-              setTheme(next);
-              applyTheme(next);
-              persistTheme(next);
+              setThemePreference(next);
             }}
           >
             {theme === "moye" ? <Sun size={18} /> : <Moon size={18} />}
@@ -69,7 +66,6 @@ export function AuthLayout({ children }: { children: ReactNode }) {
                 <span className="auth-feature-number">0{index + 1}</span>
                 <Icon size={16} />
                 <span>{t(`login.${label}`)}</span>
-                <ArrowUpRight size={14} className="ml-auto opacity-40" />
               </div>
             ))}
           </div>

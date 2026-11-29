@@ -1,9 +1,10 @@
 "use client";
 
 import { Link, Navigate, useRouterState } from "@tanstack/react-router";
-import { Activity, Layers, Radio, Settings2 } from "lucide-react";
+import { Activity, Layers, Moon, Radio, Settings2, Sun } from "lucide-react";
 import { type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTheme } from "@/components/app-providers";
 import { QuickLauncher } from "@/components/quick-launcher";
 import { EclipseMark } from "@/components/eclipse-mark";
 import { Button } from "@/components/ui/button";
@@ -55,9 +56,10 @@ export function AppShell({
         <div className="network-masthead-inner">
           <Brand />
           <Nav pathname={pathname} className="desktop-navigation" />
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex items-center gap-2 sm:gap-2.5">
             <QuickLauncher />
             <LiveBadge />
+            <ThemeToggle />
             {owner.data?.required ? <SignOut /> : null}
           </div>
         </div>
@@ -65,7 +67,7 @@ export function AppShell({
       <div className="network-context">
         <div className="network-context-inner">
           <div className="min-w-0">
-            <h1 className="text-sm font-semibold">{title}</h1>
+            <h1 className="text-lg font-semibold tracking-tight text-ink sm:text-xl">{title}</h1>
             {description ? (
               <p className="mt-1 hidden text-xs text-stone sm:block">{description}</p>
             ) : null}
@@ -86,9 +88,26 @@ export function AppShell({
 function Brand() {
   return (
     <Link to="/" className="network-brand" aria-label="umbra">
-      <EclipseMark className="eclipse-mark" size={29} />
+      <EclipseMark className="eclipse-mark" size={22} />
       <span>umbra</span>
     </Link>
+  );
+}
+
+function ThemeToggle() {
+  const { theme, setThemePreference } = useTheme();
+  const { t } = useI18n();
+  const label = t(theme === "moye" ? "theme.switchToLight" : "theme.switchToDark");
+  return (
+    <button
+      type="button"
+      className="shell-icon-button"
+      aria-label={label}
+      title={label}
+      onClick={() => setThemePreference(theme === "moye" ? "yueying" : "moye")}
+    >
+      {theme === "moye" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+    </button>
   );
 }
 
@@ -160,7 +179,7 @@ function Nav({
             onClick={onNavigate}
             className={cn("network-nav-item", active && "is-active")}
           >
-            <Icon className="size-4 opacity-70" />
+            <Icon className={cn("size-4", active ? "opacity-100" : "opacity-70")} />
             <span>{t(item.labelKey)}</span>
           </Link>
         );

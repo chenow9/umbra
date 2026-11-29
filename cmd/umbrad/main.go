@@ -63,18 +63,15 @@ func main() {
 		if err := control.ResetTwoFactor(path); err != nil {
 			log.Fatal(err)
 		}
-		log.Printf("已重置 2FA。下次登录需口令与迁移码。迁移码文件：%s", control.BootstrapPath(path))
+		log.Printf("已关闭并重置控制台 2FA，现在可使用管理员口令直接登录，并在「设置 → 密码」中重新开启。")
 		return
 	}
-	require2FA, err := control.ParseTwoFactorEnv(os.Getenv("UMBRA_2FA"))
-	if err != nil {
-		log.Fatal(err)
+	if strings.TrimSpace(os.Getenv("UMBRA_2FA")) != "" {
+		log.Printf("NOTE: 环境变量 UMBRA_2FA 已废弃，双因素认证现改为在控制台「设置 → 密码」中开关（默认关闭）。")
 	}
 	skipAuth := control.AuthDisabledFromEnv()
 	if skipAuth {
 		log.Printf("WARNING: 控制台认证已关闭（UMBRA_LOGIN / GROK_AGENT / GROK_PROJECT_ID）。不要用于生产入口。")
-	} else if !require2FA {
-		log.Printf("WARNING: UMBRA_2FA=off，控制台只验证管理员口令。")
 	}
 	persistPath := filepath.Join(*tlsDir, "control.json")
 	lock, err := control.OpenControlLock(persistPath)
@@ -175,9 +172,6 @@ func main() {
 	}
 	con.SkipAuth = skipAuth
 	con.TrustProxy = *httpTrust
-	if err := con.SetTwoFactorRequired(require2FA); err != nil {
-		log.Fatal(err)
-	}
 	con.Start()
 
 	mode := "tls1.3"

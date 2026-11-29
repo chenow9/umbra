@@ -100,6 +100,7 @@ export function actionLabel(): Record<string, string> {
     "demo.run": t("action.demo.run"),
     "auth.password.changed": t("action.auth.password.changed"),
     "auth.2fa.enrolled": t("action.auth.2fa.enrolled"),
+    "auth.2fa.disabled": t("action.auth.2fa.disabled"),
     "auth.2fa.replaced": t("action.auth.2fa.replaced"),
     "auth.2fa.recovery_used": t("action.auth.2fa.recovery_used"),
     "auth.2fa.recovery_regenerated": t("action.auth.2fa.recovery_regenerated"),

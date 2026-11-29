@@ -3,7 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowRight, Radio, Search } from "lucide-react";
+import { ArrowRight, Radio } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
@@ -11,6 +11,8 @@ import { StatusDot } from "@/components/status-dot";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm";
 import { ActionMenu } from "@/components/ui/menu";
+import { SearchInput } from "@/components/ui/search-input";
+import { DirectorySkeleton } from "@/components/ui/skeleton";
 import { IssuedDialog, type Issued } from "@/components/nodes/issued-dialog";
 import { ConfigTransfer } from "@/components/config-transfer";
 import {
@@ -24,7 +26,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { CheckField, TextAreaField, TextField, SelectField } from "@/components/field";
-import { Input } from "@/components/ui/input";
+import { useDebouncedValue } from "@/lib/use-debounce";
 import { statusText, useI18n } from "@/lib/i18n";
 import {
   caDownloadURL,
@@ -56,10 +58,12 @@ export function NodesPage() {
   const search = useSearch({ from: "/nodes" });
   const navigate = useNavigate({ from: "/nodes" });
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 220);
+  const effectiveQ = q.trim() === "" ? "" : debouncedQ.trim();
   const [status, setStatus] = useState("all");
   const [page, setPage] = useState(1);
   const query = {
-    q: q.trim() || undefined,
+    q: effectiveQ || undefined,
     status: status === "all" ? undefined : status,
     page,
     size: PAGE_SIZE,
@@ -168,9 +172,7 @@ export function NodesPage() {
         </div>
       ) : null}
       {nodes.isPending ? (
-        <p role="status" className="py-10 text-sm text-stone">
-          {t("nodes.loading")}
-        </p>
+        <DirectorySkeleton rows={5} label={t("nodes.loading")} />
       ) : empty ? (
         <EmptyNodes
           onCreate={() => setEditor({ mode: "create" })}
@@ -352,16 +354,13 @@ function NodeFleetBar({
         </div>
       </div>
       <div className="service-filter-bar">
-        <div className="relative min-w-48 flex-1">
-          <Search className="pointer-events-none absolute left-3 top-3.5 size-4 text-stone" />
-          <Input
-            value={q}
-            onChange={(e) => onQuery(e.target.value)}
-            placeholder={t("nodes.searchPlaceholder")}
-            aria-label={t("nodes.search")}
-            className="pl-9 bg-card"
-          />
-        </div>
+        <SearchInput
+          containerClassName="min-w-48 flex-1"
+          value={q}
+          onValueChange={onQuery}
+          placeholder={t("nodes.searchPlaceholder")}
+          aria-label={t("nodes.search")}
+        />
         {filtered ? (
           <Button
             type="button"

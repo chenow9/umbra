@@ -4,6 +4,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useState,
@@ -13,7 +14,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { UmbraLive } from "@/components/umbra-live";
-import { applyTheme, DEFAULT_THEME, readStoredTheme, type ThemeId } from "@/lib/theme";
+import {
+  applyTheme,
+  DEFAULT_THEME,
+  DEFAULT_THEME_PREFERENCE,
+  persistThemePreference,
+  readStoredThemePreference,
+  resolveTheme,
+  type ThemeId,
+  type ThemePreference,
+} from "@/lib/theme";
 import {
   I18nContext,
   persistLocalePreference,
@@ -28,8 +38,15 @@ import {
 
 const ThemeCtx = createContext<{
   theme: ThemeId;
+  preference: ThemePreference;
   setTheme: (id: ThemeId) => void;
-}>({ theme: DEFAULT_THEME, setTheme: () => undefined });
+  setThemePreference: (pref: ThemePreference) => void;
+}>({
+  theme: DEFAULT_THEME,
+  preference: DEFAULT_THEME_PREFERENCE,
+  setTheme: () => undefined,
+  setThemePreference: () => undefined,
+});
 
 export function useTheme() {
   return useContext(ThemeCtx);
@@ -45,20 +62,52 @@ export function AppProviders({ children }: { children: ReactNode }) {
         },
       }),
   );
-  const [theme, setTheme] = useState<ThemeId>(DEFAULT_THEME);
+  const [preferenceState, setThemePreferenceState] = useState<ThemePreference>(
+    DEFAULT_THEME_PREFERENCE,
+  );
+  const [theme, setThemeState] = useState<ThemeId>(DEFAULT_THEME);
   const boot = readInitialLocale();
   const [preference, setPreferenceState] = useState<LocalePreference>(boot.preference);
   const [locale, setLocaleState] = useState<Locale>(boot.locale);
 
   useLayoutEffect(() => {
-    const stored = readStoredTheme();
-    setTheme(stored);
-    applyTheme(stored);
+    const storedPref = readStoredThemePreference();
+    const resolved = resolveTheme(storedPref);
+    setThemePreferenceState(storedPref);
+    setThemeState(resolved);
+    applyTheme(resolved);
     const next = readInitialLocale();
     setPreferenceState(next.preference);
     setLocaleState(next.locale);
     setActiveLocale(next.locale);
   }, []);
+
+  useEffect(() => {
+    if (preferenceState !== "system" || typeof window === "undefined") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => {
+      const resolved = resolveTheme("system");
+      setThemeState(resolved);
+      applyTheme(resolved);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [preferenceState]);
+
+  const setThemePreference = useCallback((next: ThemePreference) => {
+    persistThemePreference(next);
+    const resolved = resolveTheme(next);
+    setThemePreferenceState(next);
+    setThemeState(resolved);
+    applyTheme(resolved);
+  }, []);
+
+  const setTheme = useCallback(
+    (id: ThemeId) => {
+      setThemePreference(id);
+    },
+    [setThemePreference],
+  );
 
   const setPreference = useCallback((value: LocalePreference) => {
     persistLocalePreference(value);
@@ -76,18 +125,22 @@ export function AppProviders({ children }: { children: ReactNode }) {
     () => ({ locale, preference, setPreference, t }),
     [locale, preference, setPreference, t],
   );
+  const themeValue = useMemo(
+    () => ({ theme, preference: preferenceState, setTheme, setThemePreference }),
+    [theme, preferenceState, setTheme, setThemePreference],
+  );
 
   return (
     <QueryClientProvider client={client}>
       <I18nContext.Provider value={i18n}>
-        <ThemeCtx.Provider value={{ theme, setTheme }}>
+        <ThemeCtx.Provider value={themeValue}>
           <TooltipProvider>
             <UmbraLive>
               {children}
               <Toaster
                 position="bottom-right"
                 toastOptions={{
-                  className: "font-sans !bg-card !text-ink !border-line shadow-border",
+                  className: "font-sans !bg-card !text-ink !border-line shadow-popover",
                 }}
               />
             </UmbraLive>

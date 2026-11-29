@@ -1,16 +1,21 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ShieldCheck, ShieldOff } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { useI18n } from "@/lib/i18n";
 import { authErrorMessage } from "@/lib/umbra/auth-error";
 import {
   changeOwnerPassword,
   confirmTwoFactorEnrollment,
+  disableTwoFactor,
+  enableTwoFactor,
   getOwnerStatus,
   getTwoFactorEnrollment,
   regenerateRecoveryCodes,
@@ -24,37 +29,61 @@ export function AuthPanel() {
   const qc = useQueryClient();
   const owner = useQuery({ queryKey: ["umbra", "owner"], queryFn: () => getOwnerStatus() });
   const s = owner.data;
-  if (!s?.required) return null;
+
+  if (!s) return null;
+  if (!s.required) {
+    return (
+      <section className="rounded-xl bg-card p-5 shadow-card">
+        <p className="text-xs font-medium text-pine">{t("auth.kicker")}</p>
+        <h2 className="mt-1 text-base font-medium text-ink">{t("auth.passwordTitle")}</h2>
+        <p className="mt-1.5 text-sm leading-relaxed text-stone">{t("auth.previewDisabled")}</p>
+      </section>
+    );
+  }
+
+  const twoFactorOn = Boolean(s.twoFactorConfigured);
 
   return (
-    <section className="rounded-xl bg-card p-5 shadow-border">
-      <p className="text-xs font-medium text-pine">{t("auth.kicker")}</p>
-      <h2 className="mt-1 text-base font-medium text-ink">
-        {s.twoFactorRequired && s.twoFactorConfigured ? t("auth.title") : t("auth.passwordTitle")}
-      </h2>
-      <p className="mt-1 text-sm leading-relaxed text-stone">
-        {s.twoFactorRequired && s.twoFactorConfigured
-          ? t("auth.required")
-          : s.twoFactorRequired
-            ? t("auth.twoFactorPending")
-            : t("auth.passwordOnly")}
-      </p>
-      {s.twoFactorConfigured ? (
-        <p className="mt-2 text-sm text-ink">
-          {t("auth.remaining", { n: s.recoveryRemaining ?? 0 })}
-        </p>
-      ) : null}
-      <div className="mt-4 grid gap-6 lg:grid-cols-2">
+    <section className="rounded-xl bg-card p-5 shadow-card">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium text-pine">{t("auth.kicker")}</p>
+          <h2 className="mt-1 text-base font-medium text-ink">
+            {twoFactorOn ? t("auth.title") : t("auth.passwordTitle")}
+          </h2>
+          <p className="mt-1 text-sm leading-relaxed text-stone">
+            {twoFactorOn ? t("auth.required") : t("auth.passwordOnly")}
+          </p>
+        </div>
+        <span
+          className={
+            twoFactorOn
+              ? "inline-flex items-center gap-1.5 rounded-full bg-live/10 px-2.5 py-1 text-xs font-medium text-live"
+              : "inline-flex items-center gap-1.5 rounded-full bg-paper-2 px-2.5 py-1 text-xs font-medium text-stone"
+          }
+        >
+          {twoFactorOn ? (
+            <ShieldCheck className="size-3.5" aria-hidden="true" />
+          ) : (
+            <ShieldOff className="size-3.5" aria-hidden="true" />
+          )}
+          {t("auth.twoFactorTitle")} ·{" "}
+          {twoFactorOn ? t("auth.statusEnabled") : t("auth.statusDisabled")}
+        </span>
+      </div>
+      <div className="mt-5 grid gap-6 border-t border-line pt-5 lg:grid-cols-2">
         <PasswordForm
-          needSecond={Boolean(s.twoFactorConfigured)}
+          needSecond={twoFactorOn}
           onDone={() => qc.invalidateQueries({ queryKey: ["umbra"] })}
         />
-        {s.twoFactorRequired && s.twoFactorConfigured ? (
+        {twoFactorOn ? (
           <TwoFactorManage
             remaining={s.recoveryRemaining ?? 0}
             onDone={() => qc.invalidateQueries({ queryKey: ["umbra"] })}
           />
-        ) : null}
+        ) : (
+          <TwoFactorEnable onDone={() => qc.invalidateQueries({ queryKey: ["umbra"] })} />
+        )}
       </div>
     </section>
   );
@@ -91,8 +120,7 @@ function PasswordForm({ needSecond, onDone }: { needSecond: boolean; onDone: () 
       <h3 className="text-sm font-medium text-ink">{t("auth.changePassword")}</h3>
       <label className="flex flex-col gap-1.5">
         <Label>{t("auth.currentPassword")}</Label>
-        <Input
-          type="password"
+        <PasswordInput
           autoComplete="current-password"
           value={current}
           onChange={(e) => setCurrent(e.target.value)}
@@ -101,8 +129,7 @@ function PasswordForm({ needSecond, onDone }: { needSecond: boolean; onDone: () 
       </label>
       <label className="flex flex-col gap-1.5">
         <Label>{t("auth.newPassword")}</Label>
-        <Input
-          type="password"
+        <PasswordInput
           autoComplete="new-password"
           minLength={8}
           value={next}
@@ -140,82 +167,87 @@ function PasswordForm({ needSecond, onDone }: { needSecond: boolean; onDone: () 
   );
 }
 
-function TwoFactorManage({ remaining, onDone }: { remaining: number; onDone: () => void }) {
+function RecoveryCodeList({
+  codes,
+  onDone,
+}: {
+  codes: string[];
+  onDone: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="space-y-3">
+      <h3 className="text-sm font-medium text-ink">{t("auth.newCodes")}</h3>
+      <p className="text-xs leading-relaxed text-stone">{t("login.saveCodesHint")}</p>
+      <ul className="auth-recovery-codes font-mono text-ink">
+        {codes.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => downloadRecoveryCodes(codes)}
+        >
+          {t("common.download")}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={async () => {
+            try {
+              await copyText(codes.join("\n"));
+              toast.success(t("common.copied"));
+            } catch {
+              toast.error(t("common.copyFailed"));
+            }
+          }}
+        >
+          {t("common.copy")}
+        </Button>
+        <Button type="button" size="sm" onClick={onDone}>
+          {t("common.done")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function TwoFactorEnable({ onDone }: { onDone: () => void }) {
   const { t } = useI18n();
   const [password, setPassword] = useState("");
-  const [totp, setTotp] = useState("");
   const [enroll, setEnroll] = useState<TwoFactorEnrollment | null>(null);
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[] | null>(null);
 
-  const regen = useMutation({
-    mutationFn: () => regenerateRecoveryCodes({ data: { password, totp } }),
-    onSuccess: (res) => {
-      setCodes(res.recoveryCodes);
-      setPassword("");
-      setTotp("");
-      toast.success(t("auth.codesReady"));
-      onDone();
-    },
-    onError: (e: Error) => toast.error(authErrorMessage(e, "totp")),
-  });
-  const startReplace = useMutation({
-    mutationFn: () => replaceTwoFactor({ data: { password, totp } }),
+  const startEnable = useMutation({
+    mutationFn: () => enableTwoFactor({ data: { password } }),
     onSuccess: async () => {
       const view = await getTwoFactorEnrollment();
       setEnroll(view);
       setCode("");
     },
-    onError: (e: Error) => toast.error(authErrorMessage(e, "totp")),
+    onError: (e: Error) => toast.error(authErrorMessage(e, "password")),
   });
+
   const confirm = useMutation({
     mutationFn: () => confirmTwoFactorEnrollment({ data: { code } }),
     onSuccess: (res) => {
       setEnroll(null);
       setCodes(res.recoveryCodes);
       setPassword("");
-      setTotp("");
-      toast.success(t("auth.replaced"));
+      setCode("");
+      toast.success(t("auth.enabledToast"));
       onDone();
     },
     onError: (e: Error) => toast.error(authErrorMessage(e, "enrollment")),
   });
 
   if (codes) {
-    return (
-      <div>
-        <h3 className="text-sm font-medium text-ink">{t("auth.newCodes")}</h3>
-        <ul className="mt-2 space-y-1 font-mono text-sm">
-          {codes.map((item) => (
-            <li key={item}>{item}</li>
-          ))}
-        </ul>
-        <div className="mt-3 flex gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => downloadRecoveryCodes(codes)}
-          >
-            {t("common.download")}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={async () => {
-              await copyText(codes.join("\n"));
-              toast.success(t("common.copied"));
-            }}
-          >
-            {t("common.copy")}
-          </Button>
-          <Button type="button" size="sm" onClick={() => setCodes(null)}>
-            {t("common.done")}
-          </Button>
-        </div>
-      </div>
-    );
+    return <RecoveryCodeList codes={codes} onDone={() => setCodes(null)} />;
   }
 
   if (enroll) {
@@ -224,6 +256,182 @@ function TwoFactorManage({ remaining, onDone }: { remaining: number; onDone: () 
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
+          if (code.length !== 6 || confirm.isPending) return;
+          confirm.mutate();
+        }}
+      >
+        <h3 className="text-sm font-medium text-ink">{t("auth.scanEnable")}</h3>
+        <p className="text-xs leading-relaxed text-stone">{t("login.enrollHint")}</p>
+        {enroll.qrPng ? (
+          <img
+            alt={t("login.qrAlt")}
+            className="size-40 rounded-md border border-line bg-white p-2"
+            src={`data:image/png;base64,${enroll.qrPng}`}
+          />
+        ) : null}
+        <details className="auth-secret mt-0">
+          <summary>{t("login.manualSecret")}</summary>
+          <p className="mt-2 break-all font-mono text-xs leading-relaxed text-ink">
+            {enroll.secret}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-2"
+            onClick={async () => {
+              try {
+                await copyText(enroll.secret);
+                toast.success(t("login.secretCopied"));
+              } catch {
+                toast.error(t("login.copyFailed"));
+              }
+            }}
+          >
+            {t("login.copySecret")}
+          </Button>
+        </details>
+        <label className="flex flex-col gap-1.5">
+          <Label>{t("login.sixDigit")}</Label>
+          <Input
+            autoFocus
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            required
+          />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setEnroll(null);
+              setCode("");
+            }}
+          >
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" disabled={confirm.isPending || code.length !== 6}>
+            {confirm.isPending ? t("common.loading") : t("auth.confirmEnable")}
+          </Button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!password || startEnable.isPending) return;
+        startEnable.mutate();
+      }}
+    >
+      <h3 className="text-sm font-medium text-ink">{t("auth.twoFactorTitle")}</h3>
+      <p className="text-xs leading-relaxed text-stone">{t("auth.enableHint")}</p>
+      <label className="flex flex-col gap-1.5">
+        <Label>{t("auth.currentPassword")}</Label>
+        <PasswordInput
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+      </label>
+      <div>
+        <Button type="submit" disabled={!password || startEnable.isPending}>
+          {startEnable.isPending ? t("common.loading") : t("auth.enableStart")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function TwoFactorManage({ remaining, onDone }: { remaining: number; onDone: () => void }) {
+  const { t } = useI18n();
+  const [password, setPassword] = useState("");
+  const [totp, setTotp] = useState("");
+  const [recovery, setRecovery] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [enroll, setEnroll] = useState<TwoFactorEnrollment | null>(null);
+  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [confirmDisable, setConfirmDisable] = useState(false);
+
+  const factor = useRecovery ? "recovery" : "totp";
+  const secondReady = useRecovery ? recovery.trim().length > 0 : totp.length === 6;
+  const credsReady = password.length > 0 && secondReady;
+  const payload = () => ({
+    password,
+    totp: useRecovery ? undefined : totp,
+    recoveryCode: useRecovery ? recovery.trim() : undefined,
+  });
+
+  const regen = useMutation({
+    mutationFn: () => regenerateRecoveryCodes({ data: payload() }),
+    onSuccess: (res) => {
+      setCodes(res.recoveryCodes);
+      setPassword("");
+      setTotp("");
+      setRecovery("");
+      toast.success(t("auth.codesReady"));
+      onDone();
+    },
+    onError: (e: Error) => toast.error(authErrorMessage(e, factor)),
+  });
+  const startReplace = useMutation({
+    mutationFn: () => replaceTwoFactor({ data: payload() }),
+    onSuccess: async () => {
+      const view = await getTwoFactorEnrollment();
+      setEnroll(view);
+      setCode("");
+    },
+    onError: (e: Error) => toast.error(authErrorMessage(e, factor)),
+  });
+  const disable = useMutation({
+    mutationFn: () => disableTwoFactor({ data: payload() }),
+    onSuccess: () => {
+      setConfirmDisable(false);
+      setPassword("");
+      setTotp("");
+      setRecovery("");
+      toast.success(t("auth.disabledToast"));
+      onDone();
+    },
+    onError: (e: Error) => {
+      setConfirmDisable(false);
+      toast.error(authErrorMessage(e, factor));
+    },
+  });
+  const confirm = useMutation({
+    mutationFn: () => confirmTwoFactorEnrollment({ data: { code } }),
+    onSuccess: (res) => {
+      setEnroll(null);
+      setCodes(res.recoveryCodes);
+      setPassword("");
+      setTotp("");
+      setRecovery("");
+      toast.success(t("auth.replaced"));
+      onDone();
+    },
+    onError: (e: Error) => toast.error(authErrorMessage(e, "enrollment")),
+  });
+
+  if (codes) {
+    return <RecoveryCodeList codes={codes} onDone={() => setCodes(null)} />;
+  }
+
+  if (enroll) {
+    return (
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (code.length !== 6 || confirm.isPending) return;
           confirm.mutate();
         }}
       >
@@ -231,12 +439,13 @@ function TwoFactorManage({ remaining, onDone }: { remaining: number; onDone: () 
         {enroll.qrPng ? (
           <img
             alt={t("login.qrAlt")}
-            className="size-36 rounded-md bg-white p-2"
+            className="size-40 rounded-md border border-line bg-white p-2"
             src={`data:image/png;base64,${enroll.qrPng}`}
           />
         ) : null}
         <p className="break-all font-mono text-xs">{enroll.secret}</p>
         <Input
+          autoFocus
           inputMode="numeric"
           autoComplete="one-time-code"
           maxLength={6}
@@ -244,56 +453,112 @@ function TwoFactorManage({ remaining, onDone }: { remaining: number; onDone: () 
           onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
           required
         />
-        <Button type="submit" disabled={confirm.isPending || code.length !== 6}>
-          {confirm.isPending ? t("common.loading") : t("auth.confirmReplace")}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setEnroll(null);
+              setCode("");
+            }}
+          >
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" disabled={confirm.isPending || code.length !== 6}>
+            {confirm.isPending ? t("common.loading") : t("auth.confirmReplace")}
+          </Button>
+        </div>
       </form>
     );
   }
 
+  const busy = regen.isPending || startReplace.isPending || disable.isPending;
+
   return (
-    <form className="flex flex-col gap-3">
-      <h3 className="text-sm font-medium text-ink">{t("auth.manageTitle")}</h3>
-      <p className="text-xs text-stone">{t("auth.manageHint", { n: remaining })}</p>
-      <label className="flex flex-col gap-1.5">
-        <Label>{t("login.password")}</Label>
-        <Input
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
-      </label>
-      <label className="flex flex-col gap-1.5">
-        <Label>{t("auth.currentCode")}</Label>
-        <Input
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          maxLength={6}
-          value={totp}
-          onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-          required
-        />
-      </label>
-      <div className="flex flex-wrap gap-2">
-        <Button
+    <>
+      <form className="flex flex-col gap-3" onSubmit={(e) => e.preventDefault()}>
+        <h3 className="text-sm font-medium text-ink">{t("auth.manageTitle")}</h3>
+        <p className="text-xs leading-relaxed text-stone">
+          {t("auth.manageHint", { n: remaining })}
+        </p>
+        <label className="flex flex-col gap-1.5">
+          <Label>{t("login.password")}</Label>
+          <PasswordInput
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+        </label>
+        {useRecovery ? (
+          <label className="flex flex-col gap-1.5">
+            <Label>{t("login.recovery")}</Label>
+            <Input
+              autoComplete="off"
+              spellCheck={false}
+              value={recovery}
+              onChange={(e) => setRecovery(e.target.value)}
+              required
+            />
+          </label>
+        ) : (
+          <label className="flex flex-col gap-1.5">
+            <Label>{t("auth.currentCode")}</Label>
+            <Input
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={totp}
+              onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              required
+            />
+          </label>
+        )}
+        <button
           type="button"
-          variant="outline"
-          disabled={regen.isPending}
-          onClick={() => regen.mutate()}
+          className="self-start text-xs text-pine hover:underline"
+          onClick={() => setUseRecovery((v) => !v)}
         >
-          {regen.isPending ? t("common.loading") : t("auth.regen")}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={startReplace.isPending}
-          onClick={() => startReplace.mutate()}
-        >
-          {startReplace.isPending ? t("common.loading") : t("auth.replace")}
-        </Button>
-      </div>
-    </form>
+          {useRecovery ? t("login.useTotp") : t("login.useRecovery")}
+        </button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!credsReady || busy}
+            onClick={() => regen.mutate()}
+          >
+            {regen.isPending ? t("common.loading") : t("auth.regen")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!credsReady || busy}
+            onClick={() => startReplace.mutate()}
+          >
+            {startReplace.isPending ? t("common.loading") : t("auth.replace")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="text-rose hover:bg-rose/10"
+            disabled={!credsReady || busy}
+            onClick={() => setConfirmDisable(true)}
+          >
+            {disable.isPending ? t("common.loading") : t("auth.disableButton")}
+          </Button>
+        </div>
+      </form>
+      <ConfirmDialog
+        open={confirmDisable}
+        title={t("auth.disableConfirmTitle")}
+        description={t("auth.disableConfirmBody")}
+        confirmLabel={t("auth.disableConfirmAction")}
+        danger
+        pending={disable.isPending}
+        onOpenChange={(open) => !open && setConfirmDisable(false)}
+        onConfirm={() => disable.mutate()}
+      />
+    </>
   );
 }

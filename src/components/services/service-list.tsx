@@ -3,6 +3,7 @@
 import { ArrowUpRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { useI18n } from "@/lib/i18n";
+import { formatBps } from "@/lib/umbra/format";
 import type { Mapping } from "@/lib/umbra/types";
 import { serviceState, targetAddress } from "@/lib/umbra/service";
 import { cn } from "@/lib/utils";
@@ -36,6 +37,9 @@ export function ServiceList({
             ? t("services.visitorAccess")
             : t("services.publicPort", { port: m.entryPort ?? t("services.publicNone") });
         const modeLabel = t(`mode.${m.mode}.label`);
+        const liveRate = (m.bpsIn ?? 0) + (m.bpsOut ?? 0);
+        const activeCount = m.proto === "udp" ? (m.udpActive ?? m.activeConns) : m.activeConns;
+        const hasActivity = liveRate > 0 || activeCount > 0;
         return (
           <li
             key={m.id}
@@ -61,8 +65,19 @@ export function ServiceList({
                 </code>
               </span>
               <span className="service-directory-state" title={`${state.detail} ${state.next}`}>
-                <i className={`endpoint-dot tone-${state.tone}`} />
-                {state.label}
+                <span className="inline-flex items-center gap-1.5">
+                  <i className={`endpoint-dot tone-${state.tone}`} />
+                  {state.label}
+                </span>
+                {hasActivity ? (
+                  <small className="font-mono text-[11px] tabular-nums text-stone">
+                    {liveRate > 0
+                      ? formatBps(liveRate)
+                      : m.proto === "udp"
+                        ? t("traffic.sessions", { n: activeCount })
+                        : t("traffic.conns", { n: activeCount })}
+                  </small>
+                ) : null}
               </span>
               <span className="service-directory-action">
                 {action}

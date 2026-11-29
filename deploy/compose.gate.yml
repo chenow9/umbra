@@ -5,7 +5,7 @@
 # -http   127.0.0.1:8080  控制台 + API。默认只绑回环。
 # -tls-dir /var/lib/umbra  证书、control.json（口令、TOTP、恢复码、登录会话、节点凭证、映射）、traffic（速率曲线）
 # 必须把整个 tls-dir 做成 volume。只挂 ca.crt / gate.crt 会在重建容器后变成「第一次设定口令」。
-# 2FA 默认开启；旧版本升级或离线重置后，迁移码位于 /var/lib/umbra/2fa-bootstrap。
+# 2FA 默认关闭，可在控制台「设置 → 密码」中随时开启或关闭。
 #
 # 生产环境建议固定正式版本：
 #   UMBRA_TAG=0.3.3 docker compose -f deploy/compose.gate.yml up -d
@@ -25,7 +25,6 @@ services:
       UMBRA_UDP_NEW_FLOWS_PER_SEC: ${UMBRA_UDP_NEW_FLOWS_PER_SEC:-256}
       UMBRA_UDP_NEW_FLOWS_PER_MAP: ${UMBRA_UDP_NEW_FLOWS_PER_MAP:-1024}
       UMBRA_UDP_READ_BUFFER: ${UMBRA_UDP_READ_BUFFER:-524288}
-      UMBRA_2FA: ${UMBRA_2FA:-on}
     command:
       - -listen
       - :4400

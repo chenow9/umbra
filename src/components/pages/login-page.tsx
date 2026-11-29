@@ -6,6 +6,7 @@ import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import {
   confirmTwoFactorEnrollment,
@@ -360,8 +361,7 @@ function AuthForm({
         }}
       >
         <Field label={configuring ? t("login.newPassword") : t("login.password")}>
-          <Input
-            type="password"
+          <PasswordInput
             autoFocus
             autoComplete={configuring ? "new-password" : "current-password"}
             value={state.password}
@@ -373,8 +373,7 @@ function AuthForm({
         </Field>
         {configuring ? (
           <Field label={t("login.confirmPassword")}>
-            <Input
-              type="password"
+            <PasswordInput
               autoComplete="new-password"
               value={state.confirm}
               onChange={(e) => dispatch({ type: "field", key: "confirm", value: e.target.value })}

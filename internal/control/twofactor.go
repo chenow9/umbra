@@ -81,13 +81,17 @@ type AuthView struct {
 func ParseTwoFactorEnv(v string) (bool, error) {
 	v = strings.TrimSpace(strings.ToLower(v))
 	switch v {
-	case "", "on":
-		return true, nil
-	case "off":
+	case "", "off":
 		return false, nil
+	case "on":
+		return true, nil
 	default:
 		return false, fmt.Errorf("UMBRA_2FA 只接受 on 或 off，当前为 %q", v)
 	}
+}
+
+func (c *Console) twoFactorActiveLocked() bool {
+	return c.RequireTwoFactor || c.twoFactor.Confirmed
 }
 
 func AuthDisabledFromEnv() bool {
@@ -182,8 +186,8 @@ func (c *Console) AuthView(ownerCookie, preAuthCookie string) AuthView {
 	c.mu.Lock()
 	cfg := c.ownerHash != ""
 	confirmed := c.twoFactor.Confirmed
-	require := c.RequireTwoFactor
-	mig := c.migrationHash != "" && cfg && !confirmed && require
+	require := c.twoFactorActiveLocked()
+	mig := c.migrationHash != "" && cfg && !confirmed && c.RequireTwoFactor
 	remain := len(c.twoFactor.RecoveryCodes)
 	c.mu.Unlock()
 	signed := cfg && c.validCookie(ownerCookie)
@@ -254,11 +258,11 @@ func (c *Console) reauthenticate(in reauthInput) error {
 	}
 	c.mu.Lock()
 	stored := c.ownerHash
-	require := c.RequireTwoFactor
+	active := c.twoFactorActiveLocked()
 	confirmed := c.twoFactor.Confirmed
 	secret := c.twoFactor.Secret
 	c.mu.Unlock()
-	if in.RequireBound && (!require || !confirmed) {
+	if in.RequireBound && (!active || !confirmed) {
 		release()
 		c.authRate.refund(in.IP)
 		return errForbidden2FA
@@ -318,7 +322,7 @@ func (c *Console) loginFactors(in loginInput) (loginResult, error) {
 		return loginResult{}, errNotSetup
 	}
 	stored := c.ownerHash
-	require := c.RequireTwoFactor
+	active := c.twoFactorActiveLocked()
 	confirmed := c.twoFactor.Confirmed
 	secret := c.twoFactor.Secret
 	c.mu.Unlock()
@@ -342,7 +346,7 @@ func (c *Console) loginFactors(in loginInput) (loginResult, error) {
 		return loginResult{}, errBadCreds
 	}
 
-	if !require {
+	if !active && !c.twoFactorActiveLocked() {
 		sid, err := c.commitSessionLocked(false)
 		if err != nil {
 			return loginResult{}, err
@@ -519,7 +523,7 @@ func (c *Console) lookupPendingLocked(token string) *pendingAuth {
 		delete(c.pending, h)
 		return nil
 	}
-	if p.Purpose == "replace" {
+	if p.Purpose == "replace" || p.Purpose == "enable" {
 		s := c.sessions[p.SourceSessionHash]
 		if !c.sessionValidLocked(s, nowFn()) {
 			delete(c.pending, h)
@@ -561,6 +565,22 @@ func (c *Console) enrollmentFor(token, host string) (enrollView, error) {
 			}
 		}
 		secret = c.twoFactor.Secret
+	case "enable":
+		if c.twoFactor.Confirmed {
+			return enrollView{}, errAlreadyBound
+		}
+		if c.twoFactor.PendingSecret == "" {
+			b32, err := generateTOTPSecret()
+			if err != nil {
+				return enrollView{}, err
+			}
+			c.twoFactor.PendingSecret = b32
+			if err := c.save(); err != nil {
+				c.twoFactor.PendingSecret = ""
+				return enrollView{}, err
+			}
+		}
+		secret = c.twoFactor.PendingSecret
 	case "replace":
 		if !c.twoFactor.Confirmed {
 			return enrollView{}, errNeedPending
@@ -599,7 +619,7 @@ func (c *Console) confirmEnrollment(token, code, ip string) (confirmResult, erro
 		c.authRate.fail(ip)
 		return confirmResult{}, errPendingExpire
 	}
-	if p.Purpose == "enroll" && c.twoFactor.Confirmed {
+	if (p.Purpose == "enroll" || p.Purpose == "enable") && c.twoFactor.Confirmed {
 		c.authRate.refund(ip)
 		return confirmResult{}, errAlreadyBound
 	}
@@ -608,7 +628,7 @@ func (c *Console) confirmEnrollment(token, code, ip string) (confirmResult, erro
 		return confirmResult{}, errNeedPending
 	}
 	secret := c.twoFactor.Secret
-	if p.Purpose == "replace" {
+	if p.Purpose == "replace" || p.Purpose == "enable" {
 		secret = c.twoFactor.PendingSecret
 	}
 	raw, err := decodeTOTPSecret(secret)
@@ -637,7 +657,7 @@ func (c *Console) confirmEnrollment(token, code, ip string) (confirmResult, erro
 	prevPending := c.pending
 	prevMig := c.migrationHash
 	purpose := p.Purpose
-	if purpose == "replace" {
+	if purpose == "replace" || purpose == "enable" {
 		c.twoFactor.Secret = c.twoFactor.PendingSecret
 	}
 	c.twoFactor.Confirmed = true
@@ -680,6 +700,85 @@ func (c *Console) confirmEnrollment(token, code, ip string) (confirmResult, erro
 	return confirmResult{RecoveryCodes: codes, SessionID: sid}, nil
 }
 
+func (c *Console) startEnable(sid, password, ip string) (string, error) {
+	if err := c.reauthenticate(reauthInput{
+		Password: password, IP: ip,
+		SessionID: sid, RequireMFA: false, RequireBound: false, ConsumeRecovery: false,
+	}); err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.twoFactor.Confirmed {
+		return "", errAlreadyBound
+	}
+	if !c.touchSessionLocked(sid) {
+		return "", errBadCreds
+	}
+	c.clearPendingLocked()
+	tok, err := c.issuePendingLocked("enable", sid)
+	if err != nil {
+		return "", err
+	}
+	if err := c.save(); err != nil {
+		c.dropPendingLocked(tok)
+		return "", err
+	}
+	securityEvent("auth.2fa.enable_started", ip)
+	return tok, nil
+}
+
+func (c *Console) disableTwoFactor(sid, password, totp, recovery, ip string) (string, error) {
+	if err := c.reauthenticate(reauthInput{
+		Password: password, TOTP: totp, Recovery: recovery, IP: ip,
+		SessionID: sid, RequireMFA: true, RequireBound: true, ConsumeRecovery: false,
+	}); err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.twoFactor.Confirmed || !c.sessionMFALocked(sid) {
+		return "", errBadCreds
+	}
+	prevReq := c.RequireTwoFactor
+	prevTF := cloneTwoFactor(c.twoFactor)
+	prevEpoch := c.authEpoch
+	prevSess := c.sessions
+	prevPending := c.pending
+	prevMig := c.migrationHash
+	c.RequireTwoFactor = false
+	c.twoFactor = persistTwoFactor{Generation: c.twoFactor.Generation + 1}
+	c.revokeAuthLocked()
+	c.clearMigrationLocked()
+	newSID, err := c.issueSessionLocked(false)
+	if err != nil {
+		c.RequireTwoFactor = prevReq
+		c.twoFactor = prevTF
+		c.authEpoch = prevEpoch
+		c.sessions = prevSess
+		c.pending = prevPending
+		c.migrationHash = prevMig
+		return "", err
+	}
+	if err := c.save(); err != nil {
+		if !persistTombCommitted(err) {
+			c.RequireTwoFactor = prevReq
+			c.twoFactor = prevTF
+			c.authEpoch = prevEpoch
+			c.sessions = prevSess
+			c.pending = prevPending
+			c.migrationHash = prevMig
+		} else {
+			c.dropSessionLocked(newSID)
+		}
+		return "", err
+	}
+	c.logAudit("auth.2fa.disabled", "owner", "")
+	_ = c.saveMain()
+	securityEvent("auth.2fa.disabled", ip)
+	return newSID, nil
+}
+
 func (c *Console) startReplace(sid, password, totp, recovery, ip string) (string, error) {
 	if err := c.reauthenticate(reauthInput{
 		Password: password, TOTP: totp, Recovery: recovery, IP: ip,
@@ -689,7 +788,7 @@ func (c *Console) startReplace(sid, password, totp, recovery, ip string) (string
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.RequireTwoFactor {
+	if !c.twoFactor.Confirmed {
 		return "", errForbidden2FA
 	}
 	if !c.sessionMFALocked(sid) {
@@ -721,7 +820,7 @@ func (c *Console) regenerateRecovery(sid, password, totp, recovery, ip string) (
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.RequireTwoFactor || !c.sessionMFALocked(sid) {
+	if !c.twoFactor.Confirmed || !c.sessionMFALocked(sid) {
 		return nil, "", errBadCreds
 	}
 	prevTF := cloneTwoFactor(c.twoFactor)
@@ -786,7 +885,7 @@ func (c *Console) changePassword(sid, current, next, totp, recovery, ip string) 
 	c.ownerHash = newHash
 	c.ownerEpoch++
 	c.revokeAuthLocked()
-	mfa := c.RequireTwoFactor && c.twoFactor.Confirmed
+	mfa := c.twoFactorActiveLocked() && c.twoFactor.Confirmed
 	newSID, err := c.issueSessionLocked(mfa)
 	if err != nil {
 		c.ownerHash, c.ownerEpoch, c.authEpoch = prevHash, prevOwner, prevAuth
@@ -865,9 +964,7 @@ func ResetTwoFactor(persist string) error {
 	gen := c.twoFactor.Generation + 1
 	c.twoFactor = persistTwoFactor{Generation: gen}
 	c.revokeAuthLocked()
-	if err := c.ensureMigrationCodeLocked(); err != nil {
-		return err
-	}
+	c.clearMigrationLocked()
 	c.logAudit("auth.2fa.local_reset", "owner", "")
 	return c.save()
 }

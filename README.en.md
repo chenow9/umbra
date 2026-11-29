@@ -255,17 +255,9 @@ docker compose -f deploy/compose.gate.yml run --rm umbrad \
 docker compose -f deploy/compose.gate.yml up -d umbrad
 ```
 
-The reset preserves the administrator password, removes the existing TOTP binding and recovery codes, revokes every console session, and creates a new `2fa-bootstrap`. After the gateway starts, use the existing password and new migration code to enroll again.
+The reset preserves the administrator password and clears the existing TOTP binding, recovery codes, and all console sessions. After restarting the gateway, sign in directly with the administrator password and re-enable 2FA in **Settings → Password** if needed.
 
-`UMBRA_2FA` is read when the process starts:
-
-| Value | Behavior |
-| ----- | -------- |
-| Unset or `on` | Default; requires password + TOTP/recovery code |
-| `off` | Requires only the password but retains an existing binding; sessions issued while off become invalid when 2FA is enabled again |
-| Any other value | Refuses to start, preventing a typo from silently weakening authentication |
-
-While 2FA is off, remote authenticator replacement and recovery-code regeneration are disabled. If a binding already exists, changing the administrator password still requires the current second factor. Disabling 2FA is not recommended in production.
+Two-factor authentication (2FA) is off by default and is now managed as a persistent console setting under **Settings → Password** instead of the `UMBRA_2FA` environment variable (existing gateways with a confirmed 2FA binding stay enabled after upgrade and can disable it in Settings). If `UMBRA_2FA` is still present in older deployment configs, `umbrad` logs a deprecation notice without failing startup.
 
 See [docs/2fa.en.md](docs/2fa.en.md) for the complete operations and recovery guide.
 
@@ -552,7 +544,7 @@ Node: `--server`, `--tls-ca`, `--token-file` (or the `UMBRA_TOKEN` environment v
 
 | Environment variable          | Default | Meaning                                                                                                                                                                                                                                                                                                                                    |
 | ----------------------------- | ------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `UMBRA_2FA`                   |    `on` | Whether the console requires TOTP. Unset or `on` enables it; `off` disables it without deleting an existing binding; any other value refuses to start. `UMBRA_LOGIN=off`, `GROK_AGENT`, and `GROK_PROJECT_ID` skip all console auth (including 2FA) and are for preview only.                                                              |
+| `UMBRA_2FA` (deprecated)      |    off | 2FA is now a persistent setting (off by default) managed under **Settings → Password**. Setting this variable only logs a deprecation notice. `UMBRA_LOGIN=off`, `GROK_AGENT`, and `GROK_PROJECT_ID` skip all console auth and are for preview only.                                                                                        |
 | `UMBRA_MAX_SPLICES`           |  `8192` | Maximum number of active TCP forwarding connections (splices) across the entire gateway, shared by all TCP services and Ticket access forwarding. Effective concurrency is also limited by each service's `maxConns`. Only positive integers are accepted. Reaching the limit rejects new TCP forwarding without interrupting existing connections. |
 | `UMBRA_UDP_MAX_FLOWS_PER_IP`  |   `256` | Maximum active UDP flows from one source IPv4 address within each service; IPv6 sources are grouped by `/64`. A UDP flow is identified by its source address and port and remains active until the UDP idle timeout. `0` disables this limit.                                                                                              |
 | `UMBRA_UDP_NEW_FLOWS_PER_SEC` |   `256` | Maximum new UDP flows per second from one source IPv4 address within each service; IPv6 sources are grouped by `/64`. A token bucket permits bounded bursts. `0` disables this limit. This does not limit packet rate (pps) on established flows.                                                                                          |

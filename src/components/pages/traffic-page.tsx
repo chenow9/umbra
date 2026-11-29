@@ -10,7 +10,7 @@ import { AppShell } from "@/components/app-shell";
 import { ObservationScope } from "@/components/observation-scope";
 import { RateChart } from "@/components/rate-chart";
 import { Pager } from "@/components/ui/pager";
-import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { statusText, useI18n } from "@/lib/i18n";
 import { getTraffic, listNodes, listMappings } from "@/lib/umbra/api";
@@ -135,8 +135,8 @@ export function TrafficPage() {
                   aria-pressed={range === r}
                   onClick={() => update({ range: r })}
                   className={cn(
-                    "h-11 rounded-sm px-3 text-sm font-medium",
-                    range === r ? "bg-paper text-ink" : "text-stone hover:text-ink",
+                    "h-9 rounded-sm px-3 text-sm font-medium transition-colors",
+                    range === r ? "bg-card text-ink shadow-border" : "text-stone hover:text-ink",
                   )}
                 >
                   {r === "1h" ? t("traffic.h1") : r === "24h" ? t("traffic.h24") : t("traffic.d7")}
@@ -244,7 +244,7 @@ export function TrafficPage() {
           />
         </section>
         <section
-          className="min-w-0 rounded-xl bg-card p-4 shadow-border"
+          className="min-w-0 rounded-xl bg-card p-4 shadow-card"
           aria-label={t("traffic.trend")}
         >
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -303,13 +303,13 @@ export function TrafficPage() {
                   {nodeId ? t("traffic.detailHintService") : t("traffic.detailHintNode")}
                 </p>
               </div>
-              <Input
-                className="w-full bg-card sm:w-56"
+              <SearchInput
+                containerClassName="w-full sm:w-60"
                 aria-label={t("traffic.searchDetail")}
                 placeholder={nodeId ? t("traffic.searchService") : t("traffic.searchNode")}
                 value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
+                onValueChange={(next) => {
+                  setQ(next);
                   setPage(1);
                 }}
               />
@@ -396,9 +396,9 @@ export function TrafficPage() {
 
 function Mini({ label, value, hint }: { label: string; value: string; hint: string }) {
   return (
-    <div className="rounded-xl bg-card px-4 py-3 shadow-border">
+    <div className="rounded-xl bg-card px-4 py-3.5 shadow-card">
       <p className="text-xs text-stone">{label}</p>
-      <p className="mt-1 font-mono text-lg tabular-nums">{value}</p>
+      <p className="mt-1 font-mono text-lg font-medium tabular-nums">{value}</p>
       <p className="mt-0.5 h-4 text-[11px] leading-4 text-stone">{hint}</p>
     </div>
   );

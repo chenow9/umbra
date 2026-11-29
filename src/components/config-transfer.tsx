@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CheckField, SelectField, TextField } from "@/components/field";
@@ -250,6 +251,7 @@ function ImportSheet({
   const [result, setResult] = useState<ImportResult | null>(null);
   const [issued, setIssued] = useState<Issued | null>(null);
   const [issuedQueue, setIssuedQueue] = useState<Issued[]>([]);
+  const [dragging, setDragging] = useState(false);
   const reset = () => {
     setStep("file");
     setBundle(null);
@@ -368,17 +370,46 @@ function ImportSheet({
 
             {step === "file" ? (
               <div className="space-y-3">
-                <p className="text-sm text-ink-soft">{t("transfer.pickFile")}</p>
-                <input
-                  type="file"
-                  accept="application/json,.json"
-                  aria-label={t("transfer.pickFile")}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
+                <label
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragging(false);
+                    const file = e.dataTransfer.files?.[0];
                     if (file) parseMut.mutate(file);
                   }}
-                />
-                {parseMut.isPending ? <p className="text-sm text-stone">{t("common.pending")}</p> : null}
+                  className={cn(
+                    "flex cursor-pointer flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed px-6 py-10 text-center transition-colors",
+                    dragging
+                      ? "border-pine bg-pine-soft text-pine"
+                      : "border-line bg-paper-2/60 text-ink-soft hover:border-pine/50 hover:bg-paper-2",
+                  )}
+                >
+                  <Upload className="size-7 text-stone" aria-hidden="true" />
+                  <span className="text-sm font-medium text-ink">
+                    {dragging ? t("transfer.dropRelease") : t("transfer.dropHint")}
+                  </span>
+                  <span className="text-xs text-stone">{t("transfer.pickFile")}</span>
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    aria-label={t("transfer.pickFile")}
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) parseMut.mutate(file);
+                    }}
+                  />
+                </label>
+                {parseMut.isPending ? (
+                  <p role="status" className="text-sm text-stone">
+                    {t("common.pending")}
+                  </p>
+                ) : null}
               </div>
             ) : null}
 

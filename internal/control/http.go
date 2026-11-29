@@ -43,6 +43,8 @@ func (c *Console) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/password", c.need(c.postPassword))
 	mux.HandleFunc("GET /v1/2fa/enrollment", c.getTwoFactorEnrollment)
 	mux.HandleFunc("POST /v1/2fa/enrollment/confirm", c.postTwoFactorConfirm)
+	mux.HandleFunc("POST /v1/2fa/enable", c.need(c.postTwoFactorEnable))
+	mux.HandleFunc("POST /v1/2fa/disable", c.need(c.postTwoFactorDisable))
 	mux.HandleFunc("POST /v1/2fa/replace", c.need(c.postTwoFactorReplace))
 	mux.HandleFunc("POST /v1/2fa/recovery/regenerate", c.need(c.postTwoFactorRecoveryRegen))
 
@@ -648,6 +650,41 @@ func (c *Console) postTwoFactorConfirm(w http.ResponseWriter, r *http.Request) {
 		"next":          "save_recovery_codes",
 		"recoveryCodes": res.RecoveryCodes,
 	})
+}
+
+func (c *Console) postTwoFactorEnable(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Password string `json:"password"`
+	}
+	if !jsonBodyAuth(w, r, &b) {
+		return
+	}
+	tok, err := c.startEnable(readOwnerCookie(r), b.Password, c.requestIP(r))
+	if err != nil {
+		writeAuthErr(w, err)
+		return
+	}
+	c.writePreAuthCookie(w, r, tok)
+	writeNoStoreJSON(w, map[string]any{"ok": true, "next": "enroll_2fa"})
+}
+
+func (c *Console) postTwoFactorDisable(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Password     string `json:"password"`
+		TOTP         string `json:"totp"`
+		RecoveryCode string `json:"recoveryCode"`
+	}
+	if !jsonBodyAuth(w, r, &b) {
+		return
+	}
+	sid, err := c.disableTwoFactor(readOwnerCookie(r), b.Password, b.TOTP, b.RecoveryCode, c.requestIP(r))
+	if err != nil {
+		writeAuthErr(w, err)
+		return
+	}
+	c.clearPreAuthCookie(w, r)
+	c.writeOwnerCookie(w, r, sid)
+	writeNoStoreJSON(w, map[string]any{"ok": true})
 }
 
 func (c *Console) postTwoFactorReplace(w http.ResponseWriter, r *http.Request) {
