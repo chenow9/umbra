@@ -126,7 +126,7 @@ cd umbra
 
 # 先将 deploy/compose.gate.yml 中的 gate.example.com:4400
 # 改成 Node 真正能访问的域名或公网 IP
-UMBRA_TAG=0.3.3 docker compose -f deploy/compose.gate.yml up -d
+UMBRA_TAG=1.0.0 docker compose -f deploy/compose.gate.yml up -d
 docker logs -f umbrad
 ```
 
@@ -140,9 +140,9 @@ docker logs -f umbrad
 ssh -L 8080:127.0.0.1:8080 user@gate.example.com
 ```
 
-然后打开 `http://127.0.0.1:8080`。首次访问会依次设定管理员口令、绑定 Authenticator，并展示只出现一次的恢复码；保存恢复码后才算完成初始化。
+然后打开 `http://127.0.0.1:8080`。首次访问设定管理员口令后即可直接进入控制台；双因素认证（2FA）默认关闭，可随时在「设置 → 密码」中按需开启。
 
-如果要通过域名访问，请使用 HTTPS 反向代理，或为 `umbrad` 配置管理口 TLS；不要把明文管理口暴露到公网。2FA 的升级迁移、恢复和配置方法见[控制台双因素认证](#控制台双因素认证)。
+如果要通过域名访问，请使用 HTTPS 反向代理，或为 `umbrad` 配置管理口 TLS；不要把明文管理口暴露到公网。2FA 的开启、关闭、升级迁移与恢复方法见[控制台双因素认证](#控制台双因素认证)。
 
 控制台经反向代理访问时，还需要正确传递和信任客户端地址，否则 临时放行操作可能放行代理地址而不是实际客户端。详见[反向代理与客户端 IP](#反向代理与客户端-ip)。
 
@@ -150,17 +150,23 @@ ssh -L 8080:127.0.0.1:8080 user@gate.example.com
 
 **3. 登记节点**
 
-在控制台选择「节点 → 登记节点」，选择目标平台后执行生成的安装命令。`umbra_boot_…` 凭证只显示一次，生成的命令已包含入口 CA 和系统服务配置。
+在控制台选择「节点 → 登记节点」，填写名称、系统/架构与可选标签（Tags，用于分组筛选及配置迁移）后签发凭证。`umbra_boot_…` 凭证只显示一次，弹窗内置入口 CA 并提供三种安装方式：
+
+- **Docker（推荐）**：以 `--network host` 创建按节点隔离的自动重启容器。
+- **普通用户（免 root）**：无需 `sudo` 或管理员权限，全部安装在用户目录下（Linux 优先注册用户级 `systemd --user` 并自动在容器/无 D-Bus 环境下退回 `nohup` 后台运行；macOS 优先注册用户级 `LaunchAgent` 并在纯 SSH 会话下退回 `nohup`；Windows 安装到 `%LOCALAPPDATA%\Umbra` 并注册当前用户登录自启）。
+- **系统服务（需 root）**：注册为开机自启的 systemd / launchd / Windows 系统服务。
+
+普通用户模式和系统服务模式均默认勾选**自动下载客户端程序**（若当前目录尚未放置二进制，自动通过 `curl`/`wget` 或 PowerShell 下载；可通过 `-bin-url` / `UMBRA_BIN_URL` 或弹窗内镜像地址改用内网源）。签发弹窗在等待节点上线期间会自动轮询连接诊断，出现 TLS/CA 或凭证异常时直接提示原因；节点编辑抽屉内亦提供按节点隔离的三模式**一键卸载命令**与客户端版本升级提示。
 
 **4. 添加并连接服务**
 
-控制台首页是「节点」。打开已登记的节点，点击「添加服务」，依次完成「服务在哪里」「谁可以访问」「确认并接入」。在节点内添加服务会自动选中当前节点；填写该节点能访问的目标地址与端口，再选择凭证访问、临时放行或公开访问。「全部服务」和快捷搜索用于跨节点查找。限速和超时在高级设置中。保存后直接进入「连接」面板：
+控制台首页是总览，切换到「节点」打开已登记的节点并点击「添加服务」，依次完成「服务在哪里」「谁可以访问」「确认并接入」。第一步内置 **SSH / HTTP / HTTPS / Web 8080 / RDP / PostgreSQL / MySQL / Redis** 常用模板可一键填充协议与目标端口；「全部服务」和快捷搜索用于跨节点查找；限速和超时在高级设置中。保存后直接进入「连接」面板：
 
 - “配置就绪”表示节点已确认最新配置，不代表目标服务或外网路径已验证。
 - “探测”会经过公网入口 → 节点 → 目标服务发起一次真实请求，用于辅助判断链路是否可达。
-- **凭证访问**：签发访问命令，在访问者电脑上运行 `umbra-visit`，再连接本机访问口。
-- **临时放行**：点击「临时放行我的 IP」，在有效期内使用原有客户端连接入口业务端口。
-- **公开访问**：使用原有客户端直接连接入口业务端口。
+- **凭证访问**：签发访问命令，支持**当前目录直接运行（免 root）**和**安装到用户目录（免 root）**两种方式，并可勾选自动下载 `umbra-visit`，运行后再连接本机访问口。
+- **临时放行**：点击「临时放行我的 IP」，在有效期内使用下方**快捷连接命令**（如 `ssh`、`http://`、`psql`、`mysql`、`redis-cli`、`mstsc`）或原有客户端连接入口业务端口。
+- **公开访问**：直接使用快捷连接命令或原有客户端连接入口业务端口。
 
 > 探测会向真实目标发送少量探测数据，它验证的是链路与响应，不等同于应用层健康检查。
 
@@ -216,15 +222,15 @@ location / {
 
 ## 控制台双因素认证
 
-从 `v0.1.5` 起，控制台默认启用 TOTP 2FA。支持 1Password、Google Authenticator、Microsoft Authenticator 等能够生成六位 TOTP 验证码的应用。服务器和手机时间必须保持同步。
+控制台支持基于 TOTP 的双因素认证（默认关闭），可在登录后前往「设置 → 密码」随时开启或关闭。支持 1Password、Google Authenticator、Microsoft Authenticator 等能够生成六位 TOTP 验证码的应用。开启后请保持服务器和手机时间同步。
 
 | 场景 | 需要的凭证 | 处理方式 |
 | ---- | ---------- | -------- |
-| 首次安装 | 新管理员口令 | 扫描二维码、提交六位验证码并保存 10 个一次性恢复码 |
-| 日常登录 | 口令 + TOTP | 也可以使用口令 + 一个未使用的恢复码 |
-| 旧版本升级 | 原口令 + 本机迁移码 | 旧会话会失效；读取 `2fa-bootstrap` 后重新绑定 Authenticator |
-| 丢失手机 | 口令 + 恢复码 | 登录后在「部署 → 控制台认证」更换绑定并生成新恢复码 |
-| 手机和恢复码都丢失 | 服务器本机权限 + 原口令 | 停止守护进程，执行离线 `-reset-2fa`，再用迁移码绑定 |
+| 首次安装 | 新管理员口令 | 设定口令后即可直接登录，按需在「设置 → 密码」开启 2FA 并保存 10 个一次性恢复码 |
+| 开启 2FA 后的日常登录 | 口令 + TOTP | 也可以使用口令 + 一个未使用的恢复码 |
+| 旧版本升级 | 沿用原配置 | 已绑定 2FA 的旧实例升级后保持开启（可在设置中关闭）；未绑定实例默认关闭 |
+| 丢失手机 | 口令 + 恢复码 | 登录后在「设置 → 密码」更换绑定或关闭 2FA，并重新生成恢复码 |
+| 手机和恢复码都丢失 | 服务器本机权限 + 原口令 | 停止守护进程，执行离线 `-reset-2fa`，重启后即可用口令直接登录 |
 
 从不支持 2FA 的版本升级后，在入口服务器读取一次性迁移码：
 
@@ -452,12 +458,12 @@ Docker Hub 提供 **linux/amd64** 和 **linux/arm64** 镜像：
 - `chenow9/umbrad`（含 `umbrad` 与 `umbra-visit`）
 - `chenow9/umbra-node`
 
-生产环境建议固定使用当前正式版本 `0.3.3`，避免 `latest` 更新后意外改变运行版本。
+生产环境建议固定使用当前正式版本 `1.0.0`，避免 `latest` 更新后意外改变运行版本。
 
 **入口**（Linux 宿主机，host 网络）：
 
 ```bash
-UMBRA_TAG=0.3.3 docker compose -f deploy/compose.gate.yml up -d
+UMBRA_TAG=1.0.0 docker compose -f deploy/compose.gate.yml up -d
 # 浏览器打开入口的控制台（默认只绑 127.0.0.1:8080）
 # named volume umbra-tls → /var/lib/umbra
 # 里面是证书、control.json、traffic。不要只挂 ca.crt。
@@ -472,7 +478,7 @@ UMBRA_TAG=0.3.3 docker compose -f deploy/compose.gate.yml up -d
 ```bash
 cp deploy/node.env.example node.env   # 填 UMBRA_SERVER / UMBRA_TOKEN
 # 把入口的 ca.crt 放到当前目录
-UMBRA_TAG=0.3.3 docker compose -f deploy/compose.node.yml up -d
+UMBRA_TAG=1.0.0 docker compose -f deploy/compose.node.yml up -d
 ```
 
 换入口程序本身不停机：
@@ -526,11 +532,32 @@ deploy/             入口 / 节点 Docker Compose
 | `-http`      | `127.0.0.1:8080`  | 控制台与 API                              |
 | `-bind`      | `127.0.0.1`       | 业务口监听地址；公网入口用 `0.0.0.0`      |
 | `-tls-dir`   | `/var/lib/umbra`  | 证书、状态、`control.json`、`traffic`     |
-| `-reset-2fa` | 关                | 离线重置控制台 2FA（须先停止守护进程）    |
-| `-stealth`   | `auto`            | `nft` / `off` / `auto`                    |
-| `-udp`       | `auto`            | UDP 数据面：`auto` / `required` / `yamux` |
+| `-reset-2fa`      | 关                | 离线重置控制台 2FA（须先停止守护进程）                      |
+| `-bin-url`        | 空（GitHub Releases） | 节点/访问端自动下载二进制的自定义镜像基址                 |
+| `-hide-node-token`| 关                | 隐藏节点进程命令行中的凭证（改用文件或环境变量）            |
+| `-stealth`        | `auto`            | `nft` / `off` / `auto`                                      |
+| `-udp`            | `auto`            | UDP 数据面：`auto` / `required` / `yamux`                   |
 
-节点：`--server`、`--tls-ca`、`--token-file`（或环境变量 `UMBRA_TOKEN`）。访问端另加 `--ticket`、`--local`。
+节点：`--server`、`--tls-ca`、`--token-file`（或环境变量 `UMBRA_TOKEN`）；支持 `umbra-node doctor` 自检子命令。访问端另加 `--ticket`、`--local`。
+
+### 连接诊断与日志排查
+
+遇到节点无法上线、连接频繁中断或转发异常时，可通过以下三层诊断快速定位原因：
+
+1. **客户端一键自检（`umbra-node doctor`）**：
+   在节点机器上运行无损自检（不会踢掉或影响已在线的节点会话），依次检查 **地址与 DNS → TCP 连通与耗时 → TLS 与 CA 校验 → 凭证与控制通道**，并输出中文修复建议：
+   ```bash
+   umbra-node doctor \
+     --server gate.example.com:4400 \
+     --tls-ca ~/.umbra/nodes/<NODE>/ca.crt \
+     --token-file ~/.umbra/nodes/<NODE>/node.token
+   # 可选：--timeout 8s  --json
+   ```
+   控制台的签发弹窗和离线节点编辑抽屉中均提供对应安装路径的一键复制命令。
+2. **控制台可视化诊断（`/v1/diagnostics`）**：
+   入口在内存中记录近期握手失败（TLS / Preface / Token 鉴权 / 配额）与节点断线事件（EOF / 超时 / Connection Reset 等）。节点签发弹窗等待上线时会自动展示近期失败原因与修复建议；离线节点的卡片及编辑抽屉也会直接展示最近一次断线原因。
+3. **结构化日志与日志级别（`UMBRA_LOG_LEVEL`）**：
+   `umbrad`、`umbra-node` 与 `umbra-visit` 均读取 `UMBRA_LOG_LEVEL`（支持 `debug` / `info` / `warn` / `error`，默认 `info`）。排查复杂链路问题时可临时设为 `UMBRA_LOG_LEVEL=debug` 查看逐阶段握手、流建立、本地目标拨号、UDP 回退和限流丢弃细节。
 
 ### 入口认证、容量与 UDP 准入环境变量
 
@@ -538,6 +565,9 @@ deploy/             入口 / 节点 Docker Compose
 
 | 环境变量                      | 默认值 | 含义                                                                                                                                                                                         |
 | ----------------------------- | -----: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UMBRA_LOG_LEVEL`             | `info` | 日志输出级别（`debug` / `info` / `warn` / `error`），同时适用于 `umbrad`、`umbra-node` 与 `umbra-visit`。                                                                                   |
+| `UMBRA_BIN_URL`               |     空 | 节点/访问端自动下载二进制的自定义镜像基址（与 `-bin-url` 对应）；留空时默认使用 GitHub Releases。                                                                                            |
+| `UMBRA_HIDE_NODE_TOKEN`       | `false`| 是否在控制台生成的安装命令中隐藏进程命令行里的凭证（改走 `0600` 文件或环境变量）。                                                                                                           |
 | `UMBRA_2FA`（已废弃）         |   关闭 | 2FA 已改为持久化配置项，默认关闭，在控制台「设置 → 密码」中开关。保留此变量仅打印提示日志，不再控制认证。`UMBRA_LOGIN=off` / `GROK_AGENT` / `GROK_PROJECT_ID` 会跳过整个登录，仅用于预览。 |
 | `UMBRA_MAX_SPLICES`           | `8192` | 整个入口允许同时存在的 TCP 转发连接（splice）总数，所有 TCP 服务和凭证访问转发共享。实际可用并发还受各服务 `maxConns` 限制；只接受大于 `0` 的整数。达到上限后拒绝新的 TCP 转发，不中断已有连接。 |
 | `UMBRA_UDP_MAX_FLOWS_PER_IP`  |  `256` | 每个服务内，同一来源 IPv4（IPv6 按 `/64` 聚合）允许同时存在的 UDP flow 数。UDP flow 由来源地址和端口标识，并保持到 UDP 空闲超时；`0` 表示关闭此限制。                                        |

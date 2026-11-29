@@ -128,7 +128,7 @@ cd umbra
 
 # Replace gate.example.com:4400 in deploy/compose.gate.yml
 # with the domain or public IP that nodes can actually reach.
-UMBRA_TAG=0.3.3 docker compose -f deploy/compose.gate.yml up -d
+UMBRA_TAG=1.0.0 docker compose -f deploy/compose.gate.yml up -d
 docker logs -f umbrad
 ```
 
@@ -142,9 +142,9 @@ The management endpoint listens on `127.0.0.1:8080` by default. Forward it secur
 ssh -L 8080:127.0.0.1:8080 user@gate.example.com
 ```
 
-Open `http://127.0.0.1:8080`. The first visit sets the administrator password, enrolls an authenticator, and displays one-time recovery codes. Initialization is complete only after you save those codes.
+Open `http://127.0.0.1:8080`. Set the administrator password on first visit to enter the console immediately. Two-factor authentication (2FA) is off by default and can be enabled at any time under **Settings → Password**.
 
-For domain access, use an HTTPS reverse proxy or configure management TLS in `umbrad`. Never expose the plaintext management endpoint to the Internet. See [Console two-factor authentication](#console-two-factor-authentication) for upgrades, recovery, and configuration.
+For domain access, use an HTTPS reverse proxy or configure management TLS in `umbrad`. Never expose the plaintext management endpoint to the Internet. See [Console two-factor authentication](#console-two-factor-authentication) for enabling, disabling, upgrades, and recovery.
 
 When the console is accessed through a reverse proxy, the client address must also be forwarded and trusted correctly. Otherwise a Temporary allow action may authorize the proxy address instead of the actual client. See [Reverse proxies and client IP addresses](#reverse-proxies-and-client-ip-addresses).
 
@@ -152,17 +152,23 @@ Do not set `UMBRA_LOGIN=off`, `GROK_AGENT`, or `GROK_PROJECT_ID` on a production
 
 **3. Enroll a node**
 
-Open **Nodes → Enroll node**, select the target platform, and run the generated installation command. The `umbra_boot_…` node credential is displayed only once; the command includes the gateway CA and native service configuration.
+Open **Nodes → Enroll node**, pick the target platform/arch and optional **Tags** (for filtering, grouping, and config export/import), and issue credentials. The `umbra_boot_…` node credential is displayed only once; the enrollment dialog embeds the gateway CA and offers three install modes:
+
+- **Docker (recommended)**: runs a per-node restarting container with `--network host`.
+- **User mode (no root)**: installs completely under the user's home directory without `sudo` or Administrator rights (Linux prefers `systemd --user` with automatic `nohup` fallback for containers/headless hosts; macOS prefers a user `LaunchAgent` with `nohup` fallback over headless SSH; Windows installs under `%LOCALAPPDATA%\Umbra` with `HKCU` logon auto-start).
+- **System service (root)**: registers a boot-time systemd, launchd, or Windows system service.
+
+Both User mode and System service default to **Auto-download client binary** (fetches the matching binary via `curl`/`wget` or PowerShell only if absent in the current directory; override the download mirror via `-bin-url` / `UMBRA_BIN_URL` or the dialog input). While waiting for the node to come online, the dialog polls live diagnostics to surface TLS/CA or token errors immediately. The node edit drawer also provides per-node **uninstall commands** across all three modes and client version update indicators.
 
 **4. Add and connect a service**
 
-Open an enrolled node and choose **Add service**. Follow **Where is the service → Who can reach it → Confirm and connect**. The node is preselected; enter a target address and port reachable by that node, then choose Ticket access, Temporary allow, or Public access. **All services** and quick search find services across nodes. Limits and timeouts are in the advanced settings. Saving opens the service's **Connect** panel:
+Open an enrolled node and choose **Add service**. Follow **Where is the service → Who can reach it → Confirm and connect**. Step 1 offers one-click **common service templates** (SSH, HTTP, HTTPS, Web 8080, RDP, PostgreSQL, MySQL, Redis). **All services** and quick search find services across nodes; limits and timeouts live in advanced settings. Saving opens the service's **Connect** panel:
 
 - **Config ready** means the node confirmed the latest configuration; it does not prove target health or external reachability.
 - **Probe** sends a real request through Gateway → Node → local target to help verify reachability.
-- **Ticket access**: issue an access command, run `umbra-visit` on the user's machine, then connect to the local port.
-- **Temporary allow**: choose **Temporarily allow my IP**, then connect to the entry port with the original client before the authorization expires.
-- **Public access**: connect to the entry port with the original client.
+- **Ticket access**: issue an access command with **Run in current directory (no root)** or **Install to user directory (no root)** plus optional auto-download for `umbra-visit`, then connect to the local port.
+- **Temporary allow**: choose **Temporarily allow my IP**, then use the **Quick connect commands** (`ssh`, `http://`, `https://`, `psql`, `mysql`, `redis-cli`, `mstsc`) or your original client before the grant expires.
+- **Public access**: use the quick connect commands or your original client directly.
 
 > Probe sends a small payload to the real target. It checks path and response behavior; it is not an application-level health check.
 
@@ -218,15 +224,15 @@ After changing a Compose environment variable, run `docker compose up -d umbrad`
 
 ## Console two-factor authentication
 
-Starting with `v0.1.5`, the console enables TOTP 2FA by default. It works with 1Password, Google Authenticator, Microsoft Authenticator, and other applications that generate six-digit TOTP codes. Keep the gateway and phone clocks synchronized.
+The console supports optional TOTP two-factor authentication (off by default), configurable under **Settings → Password**. It works with 1Password, Google Authenticator, Microsoft Authenticator, and other applications that generate six-digit TOTP codes. Keep the gateway and phone clocks synchronized when enabled.
 
 | Scenario | Required credentials | Procedure |
 | -------- | -------------------- | --------- |
-| New installation | New administrator password | Scan the QR code, submit a six-digit code, and save the 10 one-time recovery codes |
-| Normal login | Password + TOTP | Password + one unused recovery code also works |
-| Upgrade from an older release | Existing password + local migration code | Existing sessions are revoked; read `2fa-bootstrap` and enroll an authenticator |
-| Lost phone | Password + recovery code | Sign in, then use **Deploy → Console authentication** to replace the binding and generate new recovery codes |
-| Lost phone and recovery codes | Local server access + existing password | Stop the daemon, run offline `-reset-2fa`, then enroll with the migration code |
+| New installation | New administrator password | Sign in directly after setting the password; enable 2FA under **Settings → Password** and save the 10 one-time recovery codes if desired |
+| Normal login (2FA enabled) | Password + TOTP | Password + one unused recovery code also works |
+| Upgrade from an older release | Existing config preserved | Gateways with a confirmed 2FA binding stay enabled (and can disable it in Settings); gateways without 2FA remain off by default |
+| Lost phone | Password + recovery code | Sign in, then use **Settings → Password** to replace or disable 2FA and regenerate recovery codes |
+| Lost phone and recovery codes | Local server access + existing password | Stop the daemon, run offline `-reset-2fa`, then sign in with the administrator password |
 
 After upgrading from a release without 2FA, read the one-time migration code on the gateway:
 
@@ -456,12 +462,12 @@ Docker Hub provides **linux/amd64** and **linux/arm64** images:
 - `chenow9/umbrad` (includes `umbrad` and `umbra-visit`)
 - `chenow9/umbra-node`
 
-Pin production deployments to the current stable version, `0.3.3`, so a future `latest` update cannot change the running version unexpectedly.
+Pin production deployments to the current stable version, `1.0.0`, so a future `latest` update cannot change the running version unexpectedly.
 
 **Gate** (Linux host networking):
 
 ```bash
-UMBRA_TAG=0.3.3 docker compose -f deploy/compose.gate.yml up -d
+UMBRA_TAG=1.0.0 docker compose -f deploy/compose.gate.yml up -d
 # open the console (default bind is 127.0.0.1:8080)
 # named volume umbra-tls → /var/lib/umbra holds certs, control.json, and traffic.
 # Do not mount only ca.crt.
@@ -476,7 +482,7 @@ The enroll dialog's Docker command writes the CA locally and runs `docker run --
 ```bash
 cp deploy/node.env.example node.env   # set UMBRA_SERVER / UMBRA_TOKEN
 # copy the gate's ca.crt into the current directory
-UMBRA_TAG=0.3.3 docker compose -f deploy/compose.node.yml up -d
+UMBRA_TAG=1.0.0 docker compose -f deploy/compose.node.yml up -d
 ```
 
 Hot-replace the gateway binary without dropping tunnels:
@@ -530,11 +536,32 @@ Common `umbrad` flags (`umbrad -h`):
 | `-http`      | `127.0.0.1:8080`       | console and API                                    |
 | `-bind`      | `127.0.0.1`            | business-port bind; use `0.0.0.0` on a public gateway |
 | `-tls-dir`   | `/var/lib/umbra`       | certs, state, `control.json`, `traffic`            |
-| `-reset-2fa` | off                    | offline console 2FA reset (stop the daemon first)  |
-| `-stealth`   | `auto`                 | `nft` / `off` / `auto`                             |
-| `-udp`       | `auto`                 | UDP data plane: `auto` / `required` / `yamux`      |
+| `-reset-2fa`       | off                   | offline console 2FA reset (stop the daemon first)              |
+| `-bin-url`         | empty (GitHub Releases) | custom mirror base URL for auto-downloading client binaries  |
+| `-hide-node-token` | off                   | keep node credentials off process argv (use file or env var)   |
+| `-stealth`         | `auto`                | `nft` / `off` / `auto`                                         |
+| `-udp`             | `auto`                | UDP data plane: `auto` / `required` / `yamux`                  |
 
-Node: `--server`, `--tls-ca`, `--token-file` (or the `UMBRA_TOKEN` environment variable). The visitor client also needs `--ticket` and `--local`.
+Node: `--server`, `--tls-ca`, `--token-file` (or the `UMBRA_TOKEN` environment variable); also includes the `umbra-node doctor` self-check subcommand. The visitor client also needs `--ticket` and `--local`.
+
+### Connection diagnostics and logging
+
+When a node fails to come online or disconnects unexpectedly, three diagnostic layers help pinpoint the cause quickly:
+
+1. **Client self-check (`umbra-node doctor`)**:
+   Run a non-destructive 4-step check on the node host (never disturbs an active online session) covering **Address & DNS → TCP reachability & RTT → TLS & CA validation → Token auth & control channel**, with actionable remediation hints:
+   ```bash
+   umbra-node doctor \
+     --server gate.example.com:4400 \
+     --tls-ca ~/.umbra/nodes/<NODE>/ca.crt \
+     --token-file ~/.umbra/nodes/<NODE>/node.token
+   # Optional: --timeout 8s  --json
+   ```
+   Copy-ready `umbra-node doctor` commands for each node's install path are built into the enrollment dialog and offline node edit drawer.
+2. **In-console diagnostics (`/v1/diagnostics`)**:
+   The gateway keeps a bounded in-memory ring of recent handshake failures (TLS, preface, token auth, quota) and node disconnects (EOF, timeout, connection reset). The enrollment dialog polls for failures while waiting for a node to connect, and offline node cards/drawers surface the last disconnect reason directly.
+3. **Structured logging (`UMBRA_LOG_LEVEL`)**:
+   `umbrad`, `umbra-node`, and `umbra-visit` all honor `UMBRA_LOG_LEVEL` (`debug` / `info` / `warn` / `error`, default `info`). Set `UMBRA_LOG_LEVEL=debug` temporarily to inspect per-stage handshake details, local target dials, UDP fallback, and rate/ACL drop reasons.
 
 <a id="gate-authentication-capacity-and-udp-admission-environment-variables"></a>
 
@@ -544,6 +571,9 @@ Node: `--server`, `--tls-ca`, `--token-file` (or the `UMBRA_TOKEN` environment v
 
 | Environment variable          | Default | Meaning                                                                                                                                                                                                                                                                                                                                    |
 | ----------------------------- | ------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `UMBRA_LOG_LEVEL`             |  `info` | Log verbosity (`debug` / `info` / `warn` / `error`) for `umbrad`, `umbra-node`, and `umbra-visit`.                                                                                                                                                                                                                                         |
+| `UMBRA_BIN_URL`               |   empty | Custom mirror base URL for auto-downloading `umbra-node` / `umbra-visit` binaries (matches `-bin-url`); defaults to GitHub Releases.                                                                                                                                                                                                       |
+| `UMBRA_HIDE_NODE_TOKEN`       | `false` | Keep node credentials off command-line arguments in generated install scripts (uses `0600` files or environment variables).                                                                                                                                                                                                                |
 | `UMBRA_2FA` (deprecated)      |    off | 2FA is now a persistent setting (off by default) managed under **Settings → Password**. Setting this variable only logs a deprecation notice. `UMBRA_LOGIN=off`, `GROK_AGENT`, and `GROK_PROJECT_ID` skip all console auth and are for preview only.                                                                                        |
 | `UMBRA_MAX_SPLICES`           |  `8192` | Maximum number of active TCP forwarding connections (splices) across the entire gateway, shared by all TCP services and Ticket access forwarding. Effective concurrency is also limited by each service's `maxConns`. Only positive integers are accepted. Reaching the limit rejects new TCP forwarding without interrupting existing connections. |
 | `UMBRA_UDP_MAX_FLOWS_PER_IP`  |   `256` | Maximum active UDP flows from one source IPv4 address within each service; IPv6 sources are grouped by `/64`. A UDP flow is identified by its source address and port and remains active until the UDP idle timeout. `0` disables this limit.                                                                                              |

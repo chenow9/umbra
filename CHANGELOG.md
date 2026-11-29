@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+## 1.0.0 — 2026-11-29
+
+Umbra 1.0 正式版本：控制台视觉与交互全面打磨、2FA 改为设置页按需开关、全链路连接诊断与 `umbra-node doctor`、免 root 一键部署/自动下载/卸载闭环、服务预设与快捷连接、以及节点标签分组管理。控制数据与流量历史向后兼容。
+
+Umbra 1.0 release: full console UI & interaction polish, opt-in Settings 2FA, end-to-end connection diagnostics & `umbra-node doctor`, rootless node/visitor install + auto-download + one-shot uninstall, service presets & quick connect commands, and node tags. Control data and traffic history remain backward-compatible.
+
+- **免 root 一键部署与接入闭环**：
+  - 节点安装命令新增 **普通用户（免 root）** 模式（与 Docker、系统服务并列），支持 Linux（优先 `systemctl --user`，无 D-Bus/容器环境自动退回 `nohup` + PID/日志与启动存活自检）、macOS（用户级 `LaunchAgent` + `nohup` 回退）与 Windows（`%LOCALAPPDATA%\Umbra` + `HKCU` 登录自启，无需管理员）。
+  - 支持 **自动下载客户端程序**（当前目录缺失时自动用 `curl`/`wget` 或 PowerShell 下载，入口支持 `-bin-url` / `UMBRA_BIN_URL` 自定义内网镜像）。
+  - 节点编辑抽屉新增按节点隔离的三模式 **一键卸载命令** 与 **客户端版本落后升级提示**。
+  - 访问端（`umbra-visit`）同步支持 **当前目录直接运行（免 root）**、**安装到用户目录（免 root）** 与自动下载。
+- **全链路连接诊断与日志增强**：
+  - 新增 `umbra-node doctor` 无损一键自检子命令，依次检测 DNS → TCP + RTT → TLS/CA → 凭证鉴权与控制通道，支持 `--timeout` 和 `--json`，不中断现有在线节点会话。
+  - 入口服务端新增有界内存诊断事件缓冲与 `GET /v1/diagnostics`，在签发等待上线弹窗与离线节点详情中直接展示握手失败/断线原因、修复建议和 `umbra-node doctor` 命令。
+  - `umbrad`、`umbra-node`、`umbra-visit` 全链路补齐阶段化结构日志，并新增 `UMBRA_LOG_LEVEL`（`debug` / `info` / `warn` / `error`）控制日志详细程度。
+- **服务模板、快捷连接与节点标签**：
+  - 新建服务提供 **SSH / HTTP / HTTPS / Web 8080 / RDP / PostgreSQL / MySQL / Redis** 常用预设模板；SPA 与公开访问服务自动生成一键复制/浏览器打开的快捷连接命令。
+  - 节点支持 **标签（Tags）** 管理（每节点最多 10 个，支持列表标签筛选、全文搜索与配置导出/导入保留）。
+- **控制台 UI 重塑与 2FA 配置化**：
+  - 全面升级极简浅/深色配色、跟随系统主题（零闪烁）、钴蓝高亮、阴影层级、粘性桌面侧栏、Radix 下拉菜单、搜索防抖、骨架屏、拖拽导入配置、流量折线渐变与四卡片总览。
+  - 2FA 从环境变量 `UMBRA_2FA` 改为持久化设置项，新装默认关闭，在「设置 → 密码」中随时开启或关闭（旧版已启用 2FA 的实例升级后自动保持开启）。
+
+- **Rootless enrollment & lifecycle loop**:
+  - Added **User mode (no root)** alongside Docker and System service for Linux (`systemctl --user` with automatic `nohup` fallback & startup health check), macOS (user `LaunchAgent` with `nohup` fallback), and Windows (`%LOCALAPPDATA%\Umbra` + `HKCU` logon auto-start, no Administrator required).
+  - Added idempotent **auto-download binary** support (`curl`/`wget` or PowerShell when missing locally) with optional custom mirror via `-bin-url` / `UMBRA_BIN_URL`.
+  - Added per-node **uninstall commands** across all three modes and client version update badges in the node edit drawer.
+  - Added **rootless user-directory install** and auto-download toggle for `umbra-visit`.
+- **End-to-end diagnostics & structured logging**:
+  - Added non-destructive `umbra-node doctor` subcommand checking DNS → TCP + RTT → TLS/CA → token auth & control channel (`--timeout`, `--json`) without disturbing active sessions.
+  - Added bounded in-memory gate diagnostics and `GET /v1/diagnostics`, surfaced directly in the enrollment waiting box and offline node cards/drawers with remediation hints and copyable `doctor` commands.
+  - Added detailed phase-prefixed structured logs across `umbrad`, `umbra-node`, and `umbra-visit`, controlled via `UMBRA_LOG_LEVEL`.
+- **Service templates, quick connect & node tags**:
+  - Added quick-fill templates (SSH, HTTP, HTTPS, Web 8080, RDP, PostgreSQL, MySQL, Redis) when creating services, plus one-click copy/open connect shortcuts for SPA and Public services.
+  - Added node **Tags** (up to 10 per node) with tag filter pills, search matching, and config export/import preservation.
+- **Console UI overhaul & opt-in Settings 2FA**:
+  - Polished daylight/dark themes with zero-FOUC system preference, Cobalt accent, sticky desktop inspector, Radix menus, debounced search, skeletons, drag-drop config import, and 4-card overview.
+  - Converted 2FA from `UMBRA_2FA` env var to a persistent Settings option (off by default for new installs; existing gateways with confirmed 2FA stay enabled).
+
+### 升级说明 / Upgrade notes
+
+升级前备份完整 `tls-dir` 并继续使用原目录。控制数据与流量历史 schema 向后兼容。旧版本已绑定 2FA 的入口升级后会保持开启状态，可随时在「设置 → 密码」关闭；新装入口默认关闭 2FA。若要体验 `umbra-node doctor` 与最新诊断能力，建议同步升级入口与节点程序。
+
+Back up the complete `tls-dir` and reuse it when upgrading. Control and traffic schemas remain backward-compatible. Existing gateways with a confirmed 2FA binding stay enabled after upgrade and can disable it under **Settings → Password**; new installs default to 2FA off. Upgrade both gateway and node binaries to use `umbra-node doctor` and the latest diagnostics.
+
+[完整改动 / Full diff](https://github.com/chenow9/umbra/compare/v0.3.3...v1.0.0)
+
 ## 0.3.3 — 2026-09-29
 
 同一台机器可以安装多个节点，访问端重连更可靠。网关协议、控制数据与安全模型未改。

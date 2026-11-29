@@ -8,7 +8,7 @@
 # 2FA 默认关闭，可在控制台「设置 → 密码」中随时开启或关闭。
 #
 # 生产环境建议固定正式版本：
-#   UMBRA_TAG=0.3.3 docker compose -f deploy/compose.gate.yml up -d
+#   UMBRA_TAG=1.0.0 docker compose -f deploy/compose.gate.yml up -d
 services:
   umbrad:
     image: chenow9/umbrad:${UMBRA_TAG:-latest}
@@ -20,6 +20,7 @@ services:
     # 控制台认证、容量与 UDP 新 flow 准入。可在 shell 或 Compose 的 .env 文件中覆盖。
     # UDP 的 0 表示关闭对应限制；UMBRA_MAX_SPLICES 必须是大于 0 的整数。
     environment:
+      UMBRA_LOG_LEVEL: ${UMBRA_LOG_LEVEL:-info}
       UMBRA_MAX_SPLICES: ${UMBRA_MAX_SPLICES:-8192}
       UMBRA_UDP_MAX_FLOWS_PER_IP: ${UMBRA_UDP_MAX_FLOWS_PER_IP:-256}
       UMBRA_UDP_NEW_FLOWS_PER_SEC: ${UMBRA_UDP_NEW_FLOWS_PER_SEC:-256}
