@@ -73,6 +73,17 @@ func writeUnixCAInstall(b *strings.Builder, pem, dir string) {
 	fmt.Fprintf(b, "sudo chmod 600 %s/ca.crt\n", dir)
 }
 
+func writeUserUnixCAInstall(b *strings.Builder, pem, dir string) {
+	if pem == "" {
+		fmt.Fprintf(b, "cp ./ca.crt \"%s/ca.crt\"\n", dir)
+		fmt.Fprintf(b, "chmod 600 \"%s/ca.crt\"\n", dir)
+		return
+	}
+	fmt.Fprintf(b, "cat >\"%s/ca.crt\" <<'UMBRA_CA'\n", dir)
+	writeHeredoc(b, pem)
+	fmt.Fprintf(b, "chmod 600 \"%s/ca.crt\"\n", dir)
+}
+
 // nodeInstanceKey maps a node id to the suffix used in service names and paths.
 // Keep it identical to nodeInstanceKey in src/lib/umbra/units.ts.
 func nodeInstanceKey(id string) (string, error) {
@@ -352,6 +363,292 @@ func (c *Console) enrollBinScript(nodeID, token, platform, arch string) (string,
 	}
 }
 
+func (c *Console) enrollLinuxUserScript(nodeID, token, arch string) (string, error) {
+	p, err := nodePathsFor(nodeID)
+	if err != nil {
+		return "", err
+	}
+	server := shQuote(c.enrollServer())
+	tok := shQuote(token)
+	pem := c.caPEM()
+	bin := nodeBinaryName("linux", arch)
+	var b strings.Builder
+	fmt.Fprintf(&b, "# 在当前目录放置 %s 后执行（无需 root 权限）。\n", bin)
+	if pem != "" {
+		b.WriteString("# 入口 CA 已包含在命令中，不必再下载或 scp。\n")
+	}
+	b.WriteString(nodeInstanceComment)
+	b.WriteString("set -eu\n")
+	b.WriteString("umask 077\n")
+	b.WriteString("BIN_DIR=\"$HOME/.local/bin\"\n")
+	fmt.Fprintf(&b, "DIR=\"$HOME/.umbra/nodes/%s\"\n", p.key)
+	b.WriteString("mkdir -p \"$BIN_DIR\" \"$DIR\"\n")
+	fmt.Fprintf(&b, "cp %s \"$BIN_DIR/umbra-node.tmp\"\n", shQuote("./"+bin))
+	b.WriteString("chmod 755 \"$BIN_DIR/umbra-node.tmp\"\n")
+	b.WriteString("mv -f \"$BIN_DIR/umbra-node.tmp\" \"$BIN_DIR/umbra-node\"\n")
+	writeUserUnixCAInstall(&b, pem, "$DIR")
+	fmt.Fprintf(&b, "printf '%%s' %s >\"$DIR/server\"\n", server)
+	fmt.Fprintf(&b, "printf '%%s' %s >\"$DIR/node.token\"\n", tok)
+	b.WriteString("chmod 600 \"$DIR/server\" \"$DIR/node.token\"\n")
+	b.WriteString("cat >\"$DIR/run.sh\" <<'UMBRA_RUNNER'\n")
+	fmt.Fprintf(&b, `#!/bin/sh
+set -eu
+DIR="$HOME/.umbra/nodes/%s"
+exec "$HOME/.local/bin/umbra-node" \
+  --server "$(cat "$DIR/server")" \
+  --tls-ca "$DIR/ca.crt" \
+`, p.key)
+	if c.HideNodeToken {
+		b.WriteString("  --token-file \"$DIR/node.token\"\n")
+	} else {
+		b.WriteString("  --token \"$(cat \"$DIR/node.token\")\"\n")
+	}
+	fmt.Fprintf(&b, `UMBRA_RUNNER
+chmod 700 "$DIR/run.sh"
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  if [ -f "$DIR/node.pid" ]; then
+    old_pid="$(cat "$DIR/node.pid" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then kill "$old_pid" 2>/dev/null || true; fi
+    rm -f "$DIR/node.pid"
+  fi
+  mkdir -p "$HOME/.config/systemd/user"
+  cat >"$HOME/.config/systemd/user/%s.service" <<UMBRA_SERVICE
+[Unit]
+Description=Umbra Node (%s)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart="$DIR/run.sh"
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+UMBRA_SERVICE
+  systemctl --user daemon-reload
+  systemctl --user enable %s >/dev/null
+  systemctl --user restart %s
+  loginctl enable-linger "${USER:-$(id -un)}" >/dev/null 2>&1 || true
+  systemctl --user --no-pager --full status %s
+else
+  if [ -f "$DIR/node.pid" ]; then
+    old_pid="$(cat "$DIR/node.pid" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then kill "$old_pid" 2>/dev/null || true; fi
+  fi
+  nohup "$DIR/run.sh" >>"$DIR/node.log" 2>&1 </dev/null &
+  echo $! >"$DIR/node.pid"
+  sleep 1
+  if ! kill -0 "$(cat "$DIR/node.pid")" 2>/dev/null; then
+    echo "umbra-node 启动失败，最近日志：" >&2
+    tail -n 30 "$DIR/node.log" >&2 || true
+    exit 1
+  fi
+  echo "umbra-node 已在后台启动 (PID $(cat "$DIR/node.pid"))"
+  echo "日志：$DIR/node.log"
+  printf '停止：kill "$(cat %%s/node.pid)"\n' "$DIR"
+fi
+`, p.unit, p.key, p.unit, p.unit, p.unit)
+	return b.String(), nil
+}
+
+func (c *Console) enrollDarwinUserScript(nodeID, token, arch string) (string, error) {
+	p, err := nodePathsFor(nodeID)
+	if err != nil {
+		return "", err
+	}
+	server := shQuote(c.enrollServer())
+	tok := shQuote(token)
+	pem := c.caPEM()
+	bin := nodeBinaryName("darwin", arch)
+	var b strings.Builder
+	fmt.Fprintf(&b, "# 在当前目录放置 %s 后执行（无需管理员权限）。\n", bin)
+	if pem != "" {
+		b.WriteString("# 入口 CA 已包含在命令中，不必再下载或 scp。\n")
+	}
+	b.WriteString(nodeInstanceComment)
+	b.WriteString("set -eu\n")
+	b.WriteString("umask 077\n")
+	b.WriteString("BIN_DIR=\"$HOME/.local/bin\"\n")
+	fmt.Fprintf(&b, "DIR=\"$HOME/.umbra/nodes/%s\"\n", p.key)
+	fmt.Fprintf(&b, "PLIST=\"$HOME/Library/LaunchAgents/%s.plist\"\n", p.label)
+	b.WriteString("mkdir -p \"$BIN_DIR\" \"$DIR\" \"$HOME/Library/LaunchAgents\"\n")
+	fmt.Fprintf(&b, "cp %s \"$BIN_DIR/umbra-node.tmp\"\n", shQuote("./"+bin))
+	b.WriteString("chmod 755 \"$BIN_DIR/umbra-node.tmp\"\n")
+	b.WriteString("mv -f \"$BIN_DIR/umbra-node.tmp\" \"$BIN_DIR/umbra-node\"\n")
+	b.WriteString("xattr -d com.apple.quarantine \"$BIN_DIR/umbra-node\" >/dev/null 2>&1 || true\n")
+	writeUserUnixCAInstall(&b, pem, "$DIR")
+	fmt.Fprintf(&b, "printf '%%s' %s >\"$DIR/server\"\n", server)
+	fmt.Fprintf(&b, "printf '%%s' %s >\"$DIR/node.token\"\n", tok)
+	b.WriteString("chmod 600 \"$DIR/server\" \"$DIR/node.token\"\n")
+	b.WriteString("cat >\"$DIR/run.sh\" <<'UMBRA_RUNNER'\n")
+	fmt.Fprintf(&b, `#!/bin/sh
+set -eu
+DIR="$HOME/.umbra/nodes/%s"
+exec "$HOME/.local/bin/umbra-node" \
+  --server "$(cat "$DIR/server")" \
+  --tls-ca "$DIR/ca.crt" \
+`, p.key)
+	if c.HideNodeToken {
+		b.WriteString("  --token-file \"$DIR/node.token\"\n")
+	} else {
+		b.WriteString("  --token \"$(cat \"$DIR/node.token\")\"\n")
+	}
+	fmt.Fprintf(&b, `UMBRA_RUNNER
+chmod 700 "$DIR/run.sh"
+cat >"$PLIST" <<UMBRA_PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>%s</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$DIR/run.sh</string>
+  </array>
+  <key>StandardOutPath</key>
+  <string>$DIR/node.log</string>
+  <key>StandardErrorPath</key>
+  <string>$DIR/node.log</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>2</integer>
+</dict>
+</plist>
+UMBRA_PLIST
+chmod 644 "$PLIST"
+UID_NUM="$(id -u)"
+launchctl bootout "gui/$UID_NUM/%s" >/dev/null 2>&1 || true
+if launchctl bootstrap "gui/$UID_NUM" "$PLIST" >/dev/null 2>&1; then
+  if [ -f "$DIR/node.pid" ]; then
+    old_pid="$(cat "$DIR/node.pid" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then kill "$old_pid" 2>/dev/null || true; fi
+    rm -f "$DIR/node.pid"
+  fi
+  launchctl enable "gui/$UID_NUM/%s"
+  launchctl kickstart -k "gui/$UID_NUM/%s"
+  launchctl print "gui/$UID_NUM/%s"
+else
+  if [ -f "$DIR/node.pid" ]; then
+    old_pid="$(cat "$DIR/node.pid" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then kill "$old_pid" 2>/dev/null || true; fi
+  fi
+  nohup "$DIR/run.sh" >>"$DIR/node.log" 2>&1 </dev/null &
+  echo $! >"$DIR/node.pid"
+  sleep 1
+  if ! kill -0 "$(cat "$DIR/node.pid")" 2>/dev/null; then
+    echo "umbra-node 启动失败，最近日志：" >&2
+    tail -n 30 "$DIR/node.log" >&2 || true
+    exit 1
+  fi
+  echo "umbra-node 已在后台启动 (PID $(cat "$DIR/node.pid"))"
+  echo "日志：$DIR/node.log"
+  printf '停止：kill "$(cat %%s/node.pid)"\n' "$DIR"
+fi
+`, p.label, p.label, p.label, p.label, p.label)
+	return b.String(), nil
+}
+
+func (c *Console) enrollWindowsUserScript(nodeID, token, arch string) (string, error) {
+	p, err := nodePathsFor(nodeID)
+	if err != nil {
+		return "", err
+	}
+	server := psQuote(c.enrollServer())
+	tok := psQuote(token)
+	pem := c.caPEM()
+	bin := nodeBinaryName("windows", arch)
+	var b strings.Builder
+	b.WriteString("# 可在普通 PowerShell 中执行（无需管理员权限）。\n")
+	if pem != "" {
+		b.WriteString("# 入口 CA 已包含在命令中，不必再下载或 scp。\n")
+	}
+	b.WriteString(nodeInstanceComment)
+	b.WriteString("$ErrorActionPreference = 'Stop'\n")
+	b.WriteString("$root = Join-Path $env:LOCALAPPDATA 'Umbra'\n")
+	b.WriteString("$app = Join-Path $root 'bin'\n")
+	fmt.Fprintf(&b, "$data = Join-Path (Join-Path $root 'nodes') '%s'\n", p.key)
+	fmt.Fprintf(&b, "$runName = '%s'\n", p.winSvc)
+	b.WriteString("New-Item -ItemType Directory -Force $data, $app | Out-Null\n")
+	b.WriteString("$ca = Join-Path $data 'ca.crt'\n")
+	if pem == "" {
+		b.WriteString("Copy-Item -Force '.\\ca.crt' $ca\n")
+	} else {
+		b.WriteString("@'\n")
+		b.WriteString(pem)
+		b.WriteString("\n'@ | Set-Content -LiteralPath $ca -Encoding ascii\n")
+	}
+	b.WriteString("$exe = Join-Path $app 'umbra-node.exe'\n")
+	b.WriteString("$pidFile = Join-Path $data 'node.pid'\n")
+	b.WriteString("$logFile = Join-Path $data 'node.log'\n")
+	b.WriteString("$errFile = Join-Path $data 'node.err.log'\n")
+	b.WriteString("if (Test-Path -LiteralPath $pidFile) {\n")
+	b.WriteString("  $oldPid = (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)\n")
+	b.WriteString("  if ($oldPid -match '^\\d+$') { Stop-Process -Id ([int]$oldPid) -Force -ErrorAction SilentlyContinue }\n")
+	b.WriteString("  Start-Sleep -Milliseconds 300\n")
+	b.WriteString("}\n")
+	fmt.Fprintf(&b, "$source = %s\n", psQuote(`.\`+bin))
+	b.WriteString("try {\n")
+	b.WriteString("  Copy-Item -Force -LiteralPath $source -Destination $exe\n")
+	b.WriteString("} catch {\n")
+	b.WriteString("  if (-not (Test-Path -LiteralPath $exe)) { throw }\n")
+	b.WriteString("  Write-Warning '另一个节点正在使用 umbra-node.exe，已保留现有程序。'\n")
+	b.WriteString("}\n")
+	b.WriteString("Unblock-File -LiteralPath $exe -ErrorAction SilentlyContinue\n")
+	if c.HideNodeToken {
+		b.WriteString("$tokenFile = Join-Path $data 'node.token'\n")
+		fmt.Fprintf(&b, "Set-Content -LiteralPath $tokenFile -Value %s -NoNewline -Encoding ascii\n", tok)
+		b.WriteString("$acl = Get-Acl -LiteralPath $tokenFile\n")
+		b.WriteString("$acl.SetAccessRuleProtection($true, $false)\n")
+		b.WriteString("foreach ($rule in @($acl.Access)) { $acl.RemoveAccessRule($rule) | Out-Null }\n")
+		b.WriteString("$me = [Security.Principal.WindowsIdentity]::GetCurrent().User\n")
+		b.WriteString("$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($me, 'FullControl', 'Allow')))\n")
+		b.WriteString("Set-Acl -LiteralPath $tokenFile -AclObject $acl\n")
+		fmt.Fprintf(&b, "$arguments = '--server ' + %s + ' --tls-ca \"' + $ca + '\" --token-file \"' + $tokenFile + '\"'\n", server)
+	} else {
+		fmt.Fprintf(&b, "$arguments = '--server ' + %s + ' --tls-ca \"' + $ca + '\" --token ' + %s\n", server, tok)
+	}
+	b.WriteString("$runScript = Join-Path $data 'run.ps1'\n")
+	b.WriteString("$q = { param($s) \"'\" + ($s -replace \"'\", \"''\") + \"'\" }\n")
+	b.WriteString("@(\n")
+	b.WriteString("  ('$p = Start-Process -FilePath ' + (& $q $exe) + ' -ArgumentList ' + (& $q $arguments) + ' -WindowStyle Hidden -RedirectStandardOutput ' + (& $q $logFile) + ' -RedirectStandardError ' + (& $q $errFile) + ' -PassThru'),\n")
+	b.WriteString("  ('Set-Content -LiteralPath ' + (& $q $pidFile) + ' -Value $p.Id -Encoding ascii')\n")
+	b.WriteString(") | Set-Content -LiteralPath $runScript -Encoding utf8\n")
+	b.WriteString("$runKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'\n")
+	b.WriteString("if (-not (Test-Path $runKey)) { New-Item -Path $runKey -Force | Out-Null }\n")
+	b.WriteString("Set-ItemProperty -Path $runKey -Name $runName -Value ('powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"' + $runScript + '\"')\n")
+	b.WriteString("$proc = Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError $errFile -PassThru\n")
+	b.WriteString("Set-Content -LiteralPath $pidFile -Value $proc.Id -Encoding ascii\n")
+	b.WriteString("Start-Sleep -Seconds 1\n")
+	b.WriteString("if ($proc.HasExited) {\n")
+	b.WriteString("  Write-Host 'umbra-node 启动失败，最近日志：'\n")
+	b.WriteString("  if (Test-Path -LiteralPath $errFile) { Get-Content -LiteralPath $errFile -Tail 30 }\n")
+	b.WriteString("  if (Test-Path -LiteralPath $logFile) { Get-Content -LiteralPath $logFile -Tail 30 }\n")
+	b.WriteString("  throw ('umbra-node 已退出，退出码 ' + $proc.ExitCode)\n")
+	b.WriteString("}\n")
+	b.WriteString("Write-Host ('umbra-node 已在后台启动 (PID ' + $proc.Id + ')')\n")
+	b.WriteString("Write-Host ('日志：' + $logFile + ' / ' + $errFile)\n")
+	b.WriteString("Write-Host ('停止：Stop-Process -Id ' + $proc.Id + ' -Force')\n")
+	return b.String(), nil
+}
+
+func (c *Console) enrollUserScript(nodeID, token, platform, arch string) (string, error) {
+	platform, arch = nodePlatform(platform, arch)
+	switch platform {
+	case "darwin":
+		return c.enrollDarwinUserScript(nodeID, token, arch)
+	case "windows":
+		return c.enrollWindowsUserScript(nodeID, token, arch)
+	default:
+		return c.enrollLinuxUserScript(nodeID, token, arch)
+	}
+}
+
 func (c *Console) enrollDockerScript(nodeID, token string) (string, error) {
 	p, err := nodePathsFor(nodeID)
 	if err != nil {
@@ -409,12 +706,17 @@ func (c *Console) enrollFields(nodeID, token, platform, arch string) (map[string
 	if err != nil {
 		return nil, err
 	}
+	userCmd, err := c.enrollUserScript(nodeID, token, platform, arch)
+	if err != nil {
+		return nil, err
+	}
 	docker, err := c.enrollDockerScript(nodeID, token)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
 		"installCmd":    install,
+		"userCmd":       userCmd,
 		"dockerCmd":     docker,
 		"listen":        c.Listen,
 		"caURL":         "/v1/ca",

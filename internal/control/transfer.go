@@ -185,6 +185,7 @@ type importNodeResult struct {
 	OS            string `json:"os,omitempty"`
 	Arch          string `json:"arch,omitempty"`
 	InstallCmd    string `json:"installCmd,omitempty"`
+	UserCmd       string `json:"userCmd,omitempty"`
 	DockerCmd     string `json:"dockerCmd,omitempty"`
 	Listen        string `json:"listen,omitempty"`
 	HideNodeToken bool   `json:"hideNodeToken"`
@@ -1292,6 +1293,9 @@ func (c *Console) enrichImportResultLocked(result *importResult, live map[string
 		result.Nodes[i].HideNodeToken = c.HideNodeToken
 		if v, ok := fields["installCmd"].(string); ok {
 			result.Nodes[i].InstallCmd = v
+		}
+		if v, ok := fields["userCmd"].(string); ok {
+			result.Nodes[i].UserCmd = v
 		}
 		if v, ok := fields["dockerCmd"].(string); ok {
 			result.Nodes[i].DockerCmd = v

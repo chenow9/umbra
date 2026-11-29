@@ -4,10 +4,14 @@ import {
   gateInstall,
   nodeEnrollBinCmd,
   nodeEnrollDarwinCmd,
+  nodeEnrollDarwinUserCmd,
   nodeEnrollDockerCmd,
   nodeEnrollLinuxCmd,
+  nodeEnrollLinuxUserCmd,
   nodeEnrollServiceCmd,
+  nodeEnrollUserCmd,
   nodeEnrollWindowsCmd,
+  nodeEnrollWindowsUserCmd,
   nodeInstanceKey,
   portableVisitorCommand,
   shSingleQuote,
@@ -221,6 +225,63 @@ it("portable visitor commands preserve credentials and use a local CA on each OS
   assert.ok(mac.includes("--server gate.example.com:4400"));
 });
 
+describe("node enrollment rootless user commands", () => {
+  it("installs Linux arm64 without sudo, preferring systemd --user with nohup fallback", () => {
+    const cmd = nodeEnrollLinuxUserCmd(nodeID, "umbra_boot_abc", "114.55.129.94:4400", "arm64", pem);
+    assert.match(cmd, /umbra-node_linux_arm64/);
+    assert.match(cmd, /\$HOME\/\.local\/bin/);
+    assert.match(cmd, /\$HOME\/\.umbra\/nodes\/nde-abc/);
+    assert.match(cmd, /\$HOME\/\.config\/systemd\/user\/umbra-node-nde-abc\.service/);
+    assert.match(cmd, /systemctl --user enable umbra-node-nde-abc/);
+    assert.match(cmd, /nohup "\$DIR\/run\.sh"/);
+    assert.doesNotMatch(cmd, /sudo/);
+    assert.doesNotMatch(cmd, /\/etc\/systemd\/system\//);
+    assertLeavesLegacyInstall(cmd);
+    const other = nodeEnrollLinuxUserCmd(otherID, "umbra_boot_other", "114.55.129.94:4400", "arm64", pem);
+    assert.doesNotMatch(cmd, /nde-def/);
+    assert.doesNotMatch(other, /nde-abc/);
+  });
+
+  it("installs macOS amd64 as a user LaunchAgent without sudo and with nohup fallback", () => {
+    const cmd = nodeEnrollDarwinUserCmd(nodeID, "umbra_boot_abc", "114.55.129.94:4400", "amd64", pem);
+    assert.match(cmd, /umbra-node_darwin_amd64/);
+    assert.match(cmd, /\$HOME\/\.local\/bin/);
+    assert.match(cmd, /\$HOME\/Library\/LaunchAgents\/io\.umbra\.node\.nde-abc\.plist/);
+    assert.match(cmd, /launchctl bootstrap "gui\/\$UID_NUM"/);
+    assert.match(cmd, /nohup "\$DIR\/run\.sh"/);
+    assert.doesNotMatch(cmd, /sudo/);
+    assert.doesNotMatch(cmd, /\/Library\/LaunchDaemons\//);
+    assertLeavesLegacyInstall(cmd);
+  });
+
+  it("installs Windows arm64 under LOCALAPPDATA without Administrator rights", () => {
+    const cmd = nodeEnrollWindowsUserCmd(nodeID, "umbra_boot_abc", "114.55.129.94:4400", "arm64", pem, true);
+    assert.match(cmd, /umbra-node_windows_arm64\.exe/);
+    assert.match(cmd, /\$env:LOCALAPPDATA/);
+    assert.match(cmd, /\$runName = 'UmbraNode-nde-abc'/);
+    assert.match(cmd, /HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run/);
+    assert.match(cmd, /Start-Process -FilePath \$exe/);
+    assert.match(cmd, /--token-file/);
+    assert.doesNotMatch(cmd, /WindowsBuiltInRole]::Administrator/);
+    assert.doesNotMatch(cmd, /New-Service/);
+    assert.doesNotMatch(cmd, /--token ['\s]/);
+    assertLeavesLegacyInstall(cmd);
+  });
+
+  it("dispatches every binary platform to a rootless user command", () => {
+    const linux = nodeEnrollUserCmd("linux", "amd64", nodeID, "umbra_boot_abc", "gate:4400", pem);
+    const darwin = nodeEnrollUserCmd("darwin", "arm64", nodeID, "umbra_boot_abc", "gate:4400", pem);
+    const windows = nodeEnrollUserCmd("windows", "amd64", nodeID, "umbra_boot_abc", "gate:4400", pem);
+    assert.match(linux, /systemctl --user enable umbra-node-nde-abc/);
+    assert.match(darwin, /LaunchAgents\/io\.umbra\.node\.nde-abc\.plist/);
+    assert.match(windows, /HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run/);
+    for (const cmd of [linux, darwin, windows]) {
+      assert.doesNotMatch(cmd, /sudo/);
+      assertLeavesLegacyInstall(cmd);
+    }
+  });
+});
+
 it("honors token visibility on all enrollment platforms", () => {
   for (const hide of [false, true]) {
     for (const ca of [undefined, pem]) {
@@ -229,6 +290,9 @@ it("honors token visibility on all enrollment platforms", () => {
           nodeEnrollServiceCmd(platform, "amd64", nodeID, "umbra_boot_test", "gate:4400", ca, hide),
         ),
         nodeEnrollDockerCmd(nodeID, "umbra_boot_test", "gate:4400", ca, hide),
+        ...(["linux", "darwin", "windows"] as const).map((platform) =>
+          nodeEnrollUserCmd(platform, "amd64", nodeID, "umbra_boot_test", "gate:4400", ca, hide),
+        ),
       ];
       for (const script of scripts) {
         if (hide) assert.doesNotMatch(script, /--token /);
@@ -237,6 +301,7 @@ it("honors token visibility on all enrollment platforms", () => {
       if (!hide) {
         assert.doesNotMatch(scripts[2], /tokenFile/);
         assert.doesNotMatch(scripts[3], /node\.token/);
+        assert.doesNotMatch(scripts[6], /tokenFile/);
       }
     }
   }

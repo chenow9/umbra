@@ -123,6 +123,7 @@ export type ImportNodeResult = {
   os?: string;
   arch?: string;
   installCmd?: string;
+  userCmd?: string;
   dockerCmd?: string;
   listen?: string;
   caPem?: string;

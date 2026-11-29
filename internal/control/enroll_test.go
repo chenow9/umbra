@@ -127,6 +127,7 @@ func TestEnrollScriptsEmbedCA(t *testing.T) {
 		ID         string `json:"id"`
 		Token      string `json:"token"`
 		InstallCmd string `json:"installCmd"`
+		UserCmd    string `json:"userCmd"`
 		DockerCmd  string `json:"dockerCmd"`
 		Listen     string `json:"listen"`
 		CAPem      string `json:"caPem"`
@@ -144,7 +145,7 @@ func TestEnrollScriptsEmbedCA(t *testing.T) {
 	if n.CAPem != testCAPEM {
 		t.Fatalf("caPem %q", n.CAPem)
 	}
-	for _, cmd := range []string{n.InstallCmd, n.DockerCmd} {
+	for _, cmd := range []string{n.InstallCmd, n.UserCmd, n.DockerCmd} {
 		if !strings.Contains(cmd, "BEGIN CERTIFICATE") {
 			t.Fatalf("missing CA in %q", cmd)
 		}
@@ -160,6 +161,9 @@ func TestEnrollScriptsEmbedCA(t *testing.T) {
 	}
 	if !strings.Contains(n.InstallCmd, "umbra-node --server") {
 		t.Fatalf("installCmd %q", n.InstallCmd)
+	}
+	if strings.Contains(n.UserCmd, "sudo") {
+		t.Fatalf("userCmd must not use sudo: %q", n.UserCmd)
 	}
 	if !strings.Contains(n.DockerCmd, "docker run") {
 		t.Fatalf("dockerCmd missing docker run: %q", n.DockerCmd)
@@ -183,7 +187,11 @@ func TestEnrollScriptsEmbedCA(t *testing.T) {
 	if !strings.Contains(n.InstallCmd, "umbra-node-"+key) {
 		t.Fatalf("installCmd missing node service: %q", n.InstallCmd)
 	}
+	if !strings.Contains(n.UserCmd, `$HOME/.umbra/nodes/`+key) {
+		t.Fatalf("userCmd missing node dir: %q", n.UserCmd)
+	}
 	assertLeavesLegacyInstall(t, n.InstallCmd)
+	assertLeavesLegacyInstall(t, n.UserCmd)
 	assertLeavesLegacyInstall(t, n.DockerCmd)
 	if strings.Contains(n.DockerCmd, "/Users/") || strings.Contains(n.DockerCmd, "Downloads") {
 		t.Fatalf("dockerCmd must not use a laptop path: %q", n.DockerCmd)
@@ -201,6 +209,7 @@ func TestEnrollScriptsWithoutCA(t *testing.T) {
 		Token      string `json:"token"`
 		ID         string `json:"id"`
 		InstallCmd string `json:"installCmd"`
+		UserCmd    string `json:"userCmd"`
 		DockerCmd  string `json:"dockerCmd"`
 		CAPem      string `json:"caPem"`
 	}
@@ -223,6 +232,9 @@ func TestEnrollScriptsWithoutCA(t *testing.T) {
 	if !strings.Contains(n.InstallCmd, "umbra-node --server") {
 		t.Fatalf("installCmd %q", n.InstallCmd)
 	}
+	if !strings.Contains(n.UserCmd, `cp ./ca.crt "$DIR/ca.crt"`) || strings.Contains(n.UserCmd, "sudo") {
+		t.Fatalf("userCmd without CA unexpected: %q", n.UserCmd)
+	}
 	key, err := nodeInstanceKey(n.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -231,6 +243,7 @@ func TestEnrollScriptsWithoutCA(t *testing.T) {
 		t.Fatalf("dockerCmd missing this node's container: %q", n.DockerCmd)
 	}
 	assertLeavesLegacyInstall(t, n.InstallCmd)
+	assertLeavesLegacyInstall(t, n.UserCmd)
 	assertLeavesLegacyInstall(t, n.DockerCmd)
 
 	res = doJSON(t, srv, "POST", "/v1/nodes/"+n.ID+"/rotate", nil, nil)
@@ -240,6 +253,7 @@ func TestEnrollScriptsWithoutCA(t *testing.T) {
 	var rot struct {
 		DockerCmd  string `json:"dockerCmd"`
 		InstallCmd string `json:"installCmd"`
+		UserCmd    string `json:"userCmd"`
 		Token      string `json:"token"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&rot); err != nil {
@@ -255,10 +269,14 @@ func TestEnrollScriptsWithoutCA(t *testing.T) {
 	if !strings.Contains(rot.InstallCmd, rot.Token) {
 		t.Fatalf("rotate installCmd missing new token: %q", rot.InstallCmd)
 	}
-	if !strings.Contains(rot.DockerCmd, "--name umbra-node-"+key+" ") || !strings.Contains(rot.InstallCmd, "umbra-node-"+key) {
-		t.Fatalf("rotate changed the node install identity:\n%s\n%s", rot.InstallCmd, rot.DockerCmd)
+	if !strings.Contains(rot.UserCmd, rot.Token) {
+		t.Fatalf("rotate userCmd missing new token: %q", rot.UserCmd)
+	}
+	if !strings.Contains(rot.DockerCmd, "--name umbra-node-"+key+" ") || !strings.Contains(rot.InstallCmd, "umbra-node-"+key) || !strings.Contains(rot.UserCmd, `$HOME/.umbra/nodes/`+key) {
+		t.Fatalf("rotate changed the node install identity:\n%s\n%s\n%s", rot.InstallCmd, rot.UserCmd, rot.DockerCmd)
 	}
 	assertLeavesLegacyInstall(t, rot.InstallCmd)
+	assertLeavesLegacyInstall(t, rot.UserCmd)
 	assertLeavesLegacyInstall(t, rot.DockerCmd)
 }
 
@@ -361,6 +379,103 @@ func TestEnrollScriptsKeepCredentialOffCommandLine(t *testing.T) {
 	}
 }
 
+func TestEnrollUserScriptsNeedNoRoot(t *testing.T) {
+	c, _, dir := newTestConsole(t)
+	c.HideNodeToken = true
+	c.Listen = "114.55.129.94:4400"
+	caPath := filepath.Join(dir, "ca.crt")
+	if err := os.WriteFile(caPath, []byte(testCAPEM+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.CAFile = caPath
+
+	tests := []struct {
+		name      string
+		platform  string
+		arch      string
+		want      []string
+		forbidden []string
+	}{
+		{
+			name:     "linux arm64",
+			platform: "linux",
+			arch:     "arm64",
+			want: []string{
+				"umbra-node_linux_arm64",
+				`$HOME/.local/bin`,
+				`$HOME/.umbra/nodes/nde-abc`,
+				`$HOME/.config/systemd/user/umbra-node-nde-abc.service`,
+				"systemctl --user enable umbra-node-nde-abc",
+				"systemctl --user restart umbra-node-nde-abc",
+				`nohup "$DIR/run.sh"`,
+				"--token-file",
+				"node.pid",
+				"node.log",
+			},
+			forbidden: []string{"sudo", "/etc/systemd/system/", "/usr/local/bin/"},
+		},
+		{
+			name:     "macOS amd64",
+			platform: "darwin",
+			arch:     "amd64",
+			want: []string{
+				"umbra-node_darwin_amd64",
+				`$HOME/.local/bin`,
+				`$HOME/.umbra/nodes/nde-abc`,
+				`$HOME/Library/LaunchAgents/io.umbra.node.nde-abc.plist`,
+				`launchctl bootstrap "gui/$UID_NUM"`,
+				`launchctl kickstart -k "gui/$UID_NUM/io.umbra.node.nde-abc"`,
+				`nohup "$DIR/run.sh"`,
+				"--token-file",
+				"node.log",
+			},
+			forbidden: []string{"sudo", "/Library/LaunchDaemons/", "/usr/local/bin/"},
+		},
+		{
+			name:     "windows arm64",
+			platform: "windows",
+			arch:     "arm64",
+			want: []string{
+				"umbra-node_windows_arm64.exe",
+				`$env:LOCALAPPDATA`,
+				`$runName = 'UmbraNode-nde-abc'`,
+				`HKCU:\Software\Microsoft\Windows\CurrentVersion\Run`,
+				"Start-Process -FilePath $exe",
+				"--token-file",
+				"SetAccessRuleProtection($true, $false)",
+				"node.pid",
+				"node.log",
+				"node.err.log",
+			},
+			forbidden: []string{"WindowsBuiltInRole]::Administrator", "$env:ProgramFiles", "New-Service", "sc.exe"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd, err := c.enrollUserScript(testNodeID, "umbra_boot_abc", tt.platform, tt.arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(cmd, want) {
+					t.Fatalf("command missing %q:\n%s", want, cmd)
+				}
+			}
+			for _, bad := range tt.forbidden {
+				if strings.Contains(cmd, bad) {
+					t.Fatalf("rootless command must not contain %q:\n%s", bad, cmd)
+				}
+			}
+			assertLeavesLegacyInstall(t, cmd)
+			if !strings.Contains(cmd, testCAPEM) || !strings.Contains(cmd, "umbra_boot_abc") {
+				t.Fatalf("command must embed CA and token:\n%s", cmd)
+			}
+			assertTokenNotOnCommandLine(t, cmd)
+		})
+	}
+}
+
 func TestEnrollTokenVisibility(t *testing.T) {
 	c, _, _ := newTestConsole(t)
 	for _, hide := range []bool{false, true} {
@@ -382,6 +497,18 @@ func TestEnrollTokenVisibility(t *testing.T) {
 				t.Fatalf("%s: default script must pass token in argv", platform)
 			}
 			assertLeavesLegacyInstall(t, cmd)
+			if platform != "docker" {
+				ucmd, err := c.enrollUserScript(testNodeID, "umbra_boot_test", platform, "amd64")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if hide {
+					assertTokenNotOnCommandLine(t, ucmd)
+				} else if !strings.Contains(ucmd, "--token ") {
+					t.Fatalf("%s user: default script must pass token in argv", platform)
+				}
+				assertLeavesLegacyInstall(t, ucmd)
+			}
 		}
 		fields, err := c.enrollFields(testNodeID, "umbra_boot_test", "linux", "amd64")
 		if err != nil {

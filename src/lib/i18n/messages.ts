@@ -446,10 +446,13 @@ export const zh = {
     addServiceFor: "为此节点添加服务",
     installKind: "安装方式",
     docker: "Docker（推荐）",
-    binary: "二进制服务",
+    userMode: "普通用户（免 root）",
+    binary: "系统服务（需 root）",
     dockerReady: "Docker 一键命令已准备好",
+    userReady: "免 root 用户模式命令已准备好",
     binaryReady: "系统服务命令已准备好",
     dockerHasCa: "命令已包含入口 CA 和本次凭证，并会创建可自动重启的容器。",
+    userHasCa: "命令已包含入口 CA 和本次凭证，全部安装在当前用户目录下，无需 root 或管理员权限。",
     binaryHasCa: "命令已包含入口 CA 和本次凭证，并会安装为开机自动启动的系统服务。",
     instanceNote:
       "这条命令只安装或替换当前节点，同一台机器上的其他节点会继续运行。若还留着旧的固定名服务（umbra-node、io.umbra.node、UmbraNode，或容器 umbra-node），装好后请手动停掉那一个。",
@@ -458,6 +461,10 @@ export const zh = {
     cmdCopied: "一键命令已复制",
     viewCmd: "查看完整命令",
     dockerNote: "host 网络让服务目标 127.0.0.1 指向节点本机。执行后回到节点列表等待心跳更新。",
+    userWindowsNote:
+      "请把对应的二进制放在当前目录，在普通 PowerShell 中直接执行（无需管理员权限）。文件安装在 %LOCALAPPDATA%\\Umbra，自动注册当前用户登录自启并在后台静默运行。",
+    userUnixNote:
+      "请把对应的二进制放在当前目录后直接执行（无需 sudo / root）。Linux 会优先注册用户级 systemd 服务，不可用时自动退回 nohup 后台运行并输出日志路径；macOS 会优先注册用户级 LaunchAgent，无图形会话时自动退回 nohup 后台运行。",
     windowsNote:
       "请把对应的二进制放在当前目录，并在管理员 PowerShell 中执行；终端关闭后服务仍会运行。",
     unixNote: "请把对应的二进制放在当前目录后执行；命令会请求管理员权限，终端关闭后服务仍会运行。",
@@ -1445,11 +1452,15 @@ export const en = {
     addServiceFor: "Add a service on this node",
     installKind: "Install method",
     docker: "Docker (recommended)",
-    binary: "Native service",
+    userMode: "User mode (no root)",
+    binary: "System service (root)",
     dockerReady: "Docker one-shot command is ready",
-    binaryReady: "Native service command is ready",
+    userReady: "Rootless user-mode command is ready",
+    binaryReady: "System service command is ready",
     dockerHasCa:
       "The command includes the gateway CA and this credential, and creates a restarting container.",
+    userHasCa:
+      "The command includes the gateway CA and this credential, and installs entirely under your user directory without root or admin rights.",
     binaryHasCa:
       "The command includes the gateway CA and this credential, and installs a service that starts on boot.",
     instanceNote:
@@ -1461,6 +1472,10 @@ export const en = {
     viewCmd: "Show full command",
     dockerNote:
       "Host networking makes 127.0.0.1 on the node mean that machine. After running it, return here and wait for heartbeat.",
+    userWindowsNote:
+      "Put the matching binary in the current directory and run in a regular PowerShell (no Administrator needed). Installs under %LOCALAPPDATA%\\Umbra, registers current-user logon auto-start, and runs hidden in the background.",
+    userUnixNote:
+      "Put the matching binary in the current directory and run directly without sudo/root. Linux prefers a user systemd service and falls back to nohup background mode with log output; macOS prefers a user LaunchAgent and falls back to nohup on headless sessions.",
     windowsNote:
       "Put the matching binary in the current directory and run in an elevated PowerShell. The service keeps running after the terminal closes.",
     unixNote:

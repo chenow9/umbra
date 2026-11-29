@@ -246,6 +246,18 @@ UMBRA_CA
 sudo chmod 600 ${directory}/ca.crt`;
 }
 
+function userUnixCAInstall(caPem: string | undefined, directory: string) {
+  const pem = caPem?.trim();
+  if (!pem) {
+    return `cp ./ca.crt "${directory}/ca.crt"
+chmod 600 "${directory}/ca.crt"`;
+  }
+  return `cat >"${directory}/ca.crt" <<'UMBRA_CA'
+${pem}
+UMBRA_CA
+chmod 600 "${directory}/ca.crt"`;
+}
+
 // nodeInstanceKey maps a node id to the suffix used in service names and paths.
 // Keep it identical to nodeInstanceKey in internal/control/enroll.go.
 export function nodeInstanceKey(nodeID: string): string {
@@ -402,6 +414,288 @@ export function nodeEnrollServiceCmd(
     return nodeEnrollDarwinCmd(nodeID, token, server, arch, caPem, hideNodeToken);
   }
   return nodeEnrollLinuxCmd(nodeID, token, server, arch, caPem, hideNodeToken);
+}
+
+export function nodeEnrollLinuxUserCmd(
+  nodeID: string,
+  token: string,
+  server: string | undefined,
+  arch: Arch,
+  caPem?: string,
+  hideNodeToken = false,
+) {
+  const names = nodeInstallNames(nodeID);
+  const srv = shSingleQuote(enrollServer(server));
+  const tok = shSingleQuote(token);
+  const binName = binaryName("umbra-node", "linux", arch);
+  const bin = shSingleQuote(`./${binName}`);
+  const tokenArg = hideNodeToken
+    ? '  --token-file "$DIR/node.token"'
+    : '  --token "$(cat "$DIR/node.token")"';
+  return `# 在当前目录放置 ${binName} 后执行（无需 root 权限）。
+${caPem?.trim() ? "# 入口 CA 已包含在命令中，不必再下载或 scp。\n" : ""}${nodeInstanceComment}set -eu
+umask 077
+BIN_DIR="$HOME/.local/bin"
+DIR="$HOME/.umbra/nodes/${names.key}"
+mkdir -p "$BIN_DIR" "$DIR"
+cp ${bin} "$BIN_DIR/umbra-node.tmp"
+chmod 755 "$BIN_DIR/umbra-node.tmp"
+mv -f "$BIN_DIR/umbra-node.tmp" "$BIN_DIR/umbra-node"
+${userUnixCAInstall(caPem, "$DIR")}
+printf '%s' ${srv} >"$DIR/server"
+printf '%s' ${tok} >"$DIR/node.token"
+chmod 600 "$DIR/server" "$DIR/node.token"
+cat >"$DIR/run.sh" <<'UMBRA_RUNNER'
+#!/bin/sh
+set -eu
+DIR="$HOME/.umbra/nodes/${names.key}"
+exec "$HOME/.local/bin/umbra-node" \\
+  --server "$(cat "$DIR/server")" \\
+  --tls-ca "$DIR/ca.crt" \\
+${tokenArg}
+UMBRA_RUNNER
+chmod 700 "$DIR/run.sh"
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  if [ -f "$DIR/node.pid" ]; then
+    old_pid="$(cat "$DIR/node.pid" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then kill "$old_pid" 2>/dev/null || true; fi
+    rm -f "$DIR/node.pid"
+  fi
+  mkdir -p "$HOME/.config/systemd/user"
+  cat >"$HOME/.config/systemd/user/${names.unit}.service" <<UMBRA_SERVICE
+[Unit]
+Description=Umbra Node (${names.key})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart="$DIR/run.sh"
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+UMBRA_SERVICE
+  systemctl --user daemon-reload
+  systemctl --user enable ${names.unit} >/dev/null
+  systemctl --user restart ${names.unit}
+  loginctl enable-linger "\${USER:-$(id -un)}" >/dev/null 2>&1 || true
+  systemctl --user --no-pager --full status ${names.unit}
+else
+  if [ -f "$DIR/node.pid" ]; then
+    old_pid="$(cat "$DIR/node.pid" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then kill "$old_pid" 2>/dev/null || true; fi
+  fi
+  nohup "$DIR/run.sh" >>"$DIR/node.log" 2>&1 </dev/null &
+  echo $! >"$DIR/node.pid"
+  sleep 1
+  if ! kill -0 "$(cat "$DIR/node.pid")" 2>/dev/null; then
+    echo "umbra-node 启动失败，最近日志：" >&2
+    tail -n 30 "$DIR/node.log" >&2 || true
+    exit 1
+  fi
+  echo "umbra-node 已在后台启动 (PID $(cat "$DIR/node.pid"))"
+  echo "日志：$DIR/node.log"
+  printf '停止：kill "$(cat %s/node.pid)"\\n' "$DIR"
+fi
+`;
+}
+
+export function nodeEnrollDarwinUserCmd(
+  nodeID: string,
+  token: string,
+  server: string | undefined,
+  arch: Arch,
+  caPem?: string,
+  hideNodeToken = false,
+) {
+  const names = nodeInstallNames(nodeID);
+  const srv = shSingleQuote(enrollServer(server));
+  const tok = shSingleQuote(token);
+  const binName = binaryName("umbra-node", "darwin", arch);
+  const bin = shSingleQuote(`./${binName}`);
+  const tokenArg = hideNodeToken
+    ? '  --token-file "$DIR/node.token"'
+    : '  --token "$(cat "$DIR/node.token")"';
+  return `# 在当前目录放置 ${binName} 后执行（无需管理员权限）。
+${caPem?.trim() ? "# 入口 CA 已包含在命令中，不必再下载或 scp。\n" : ""}${nodeInstanceComment}set -eu
+umask 077
+BIN_DIR="$HOME/.local/bin"
+DIR="$HOME/.umbra/nodes/${names.key}"
+PLIST="$HOME/Library/LaunchAgents/${names.label}.plist"
+mkdir -p "$BIN_DIR" "$DIR" "$HOME/Library/LaunchAgents"
+cp ${bin} "$BIN_DIR/umbra-node.tmp"
+chmod 755 "$BIN_DIR/umbra-node.tmp"
+mv -f "$BIN_DIR/umbra-node.tmp" "$BIN_DIR/umbra-node"
+xattr -d com.apple.quarantine "$BIN_DIR/umbra-node" >/dev/null 2>&1 || true
+${userUnixCAInstall(caPem, "$DIR")}
+printf '%s' ${srv} >"$DIR/server"
+printf '%s' ${tok} >"$DIR/node.token"
+chmod 600 "$DIR/server" "$DIR/node.token"
+cat >"$DIR/run.sh" <<'UMBRA_RUNNER'
+#!/bin/sh
+set -eu
+DIR="$HOME/.umbra/nodes/${names.key}"
+exec "$HOME/.local/bin/umbra-node" \\
+  --server "$(cat "$DIR/server")" \\
+  --tls-ca "$DIR/ca.crt" \\
+${tokenArg}
+UMBRA_RUNNER
+chmod 700 "$DIR/run.sh"
+cat >"$PLIST" <<UMBRA_PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${names.label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$DIR/run.sh</string>
+  </array>
+  <key>StandardOutPath</key>
+  <string>$DIR/node.log</string>
+  <key>StandardErrorPath</key>
+  <string>$DIR/node.log</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>2</integer>
+</dict>
+</plist>
+UMBRA_PLIST
+chmod 644 "$PLIST"
+UID_NUM="$(id -u)"
+launchctl bootout "gui/$UID_NUM/${names.label}" >/dev/null 2>&1 || true
+if launchctl bootstrap "gui/$UID_NUM" "$PLIST" >/dev/null 2>&1; then
+  if [ -f "$DIR/node.pid" ]; then
+    old_pid="$(cat "$DIR/node.pid" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then kill "$old_pid" 2>/dev/null || true; fi
+    rm -f "$DIR/node.pid"
+  fi
+  launchctl enable "gui/$UID_NUM/${names.label}"
+  launchctl kickstart -k "gui/$UID_NUM/${names.label}"
+  launchctl print "gui/$UID_NUM/${names.label}"
+else
+  if [ -f "$DIR/node.pid" ]; then
+    old_pid="$(cat "$DIR/node.pid" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then kill "$old_pid" 2>/dev/null || true; fi
+  fi
+  nohup "$DIR/run.sh" >>"$DIR/node.log" 2>&1 </dev/null &
+  echo $! >"$DIR/node.pid"
+  sleep 1
+  if ! kill -0 "$(cat "$DIR/node.pid")" 2>/dev/null; then
+    echo "umbra-node 启动失败，最近日志：" >&2
+    tail -n 30 "$DIR/node.log" >&2 || true
+    exit 1
+  fi
+  echo "umbra-node 已在后台启动 (PID $(cat "$DIR/node.pid"))"
+  echo "日志：$DIR/node.log"
+  printf '停止：kill "$(cat %s/node.pid)"\\n' "$DIR"
+fi
+`;
+}
+
+export function nodeEnrollWindowsUserCmd(
+  nodeID: string,
+  token: string,
+  server: string | undefined,
+  arch: Arch,
+  caPem?: string,
+  hideNodeToken = false,
+) {
+  const names = nodeInstallNames(nodeID);
+  const srv = psSingleQuote(enrollServer(server));
+  const tok = psSingleQuote(token);
+  const bin = psSingleQuote(`.\\${binaryName("umbra-node", "windows", arch)}`);
+  const pem = caPem?.trim();
+  const writeCA = pem
+    ? `@'
+${pem}
+'@ | Set-Content -LiteralPath $ca -Encoding ascii`
+    : `Copy-Item -Force '.\\ca.crt' $ca`;
+  return `# 可在普通 PowerShell 中执行（无需管理员权限）。
+${pem ? "# 入口 CA 已包含在命令中，不必再下载或 scp。\n" : ""}${nodeInstanceComment}$ErrorActionPreference = 'Stop'
+$root = Join-Path $env:LOCALAPPDATA 'Umbra'
+$app = Join-Path $root 'bin'
+$data = Join-Path (Join-Path $root 'nodes') '${names.key}'
+$runName = '${names.winService}'
+New-Item -ItemType Directory -Force $data, $app | Out-Null
+$ca = Join-Path $data 'ca.crt'
+${writeCA}
+$exe = Join-Path $app 'umbra-node.exe'
+$pidFile = Join-Path $data 'node.pid'
+$logFile = Join-Path $data 'node.log'
+$errFile = Join-Path $data 'node.err.log'
+if (Test-Path -LiteralPath $pidFile) {
+  $oldPid = (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if ($oldPid -match '^\\d+$') { Stop-Process -Id ([int]$oldPid) -Force -ErrorAction SilentlyContinue }
+  Start-Sleep -Milliseconds 300
+}
+$source = ${bin}
+try {
+  Copy-Item -Force -LiteralPath $source -Destination $exe
+} catch {
+  if (-not (Test-Path -LiteralPath $exe)) { throw }
+  Write-Warning '另一个节点正在使用 umbra-node.exe，已保留现有程序。'
+}
+Unblock-File -LiteralPath $exe -ErrorAction SilentlyContinue
+${
+  hideNodeToken
+    ? `$tokenFile = Join-Path $data 'node.token'
+Set-Content -LiteralPath $tokenFile -Value ${tok} -NoNewline -Encoding ascii
+$acl = Get-Acl -LiteralPath $tokenFile
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($rule in @($acl.Access)) { $acl.RemoveAccessRule($rule) | Out-Null }
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($me, 'FullControl', 'Allow')))
+Set-Acl -LiteralPath $tokenFile -AclObject $acl
+$arguments = '--server ' + ${srv} + ' --tls-ca "' + $ca + '" --token-file "' + $tokenFile + '"'`
+    : `$arguments = '--server ' + ${srv} + ' --tls-ca "' + $ca + '" --token ' + ${tok}`
+}
+$runScript = Join-Path $data 'run.ps1'
+$q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+@(
+  ('$p = Start-Process -FilePath ' + (& $q $exe) + ' -ArgumentList ' + (& $q $arguments) + ' -WindowStyle Hidden -RedirectStandardOutput ' + (& $q $logFile) + ' -RedirectStandardError ' + (& $q $errFile) + ' -PassThru'),
+  ('Set-Content -LiteralPath ' + (& $q $pidFile) + ' -Value $p.Id -Encoding ascii')
+) | Set-Content -LiteralPath $runScript -Encoding utf8
+$runKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+if (-not (Test-Path $runKey)) { New-Item -Path $runKey -Force | Out-Null }
+Set-ItemProperty -Path $runKey -Name $runName -Value ('powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $runScript + '"')
+$proc = Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError $errFile -PassThru
+Set-Content -LiteralPath $pidFile -Value $proc.Id -Encoding ascii
+Start-Sleep -Seconds 1
+if ($proc.HasExited) {
+  Write-Host 'umbra-node 启动失败，最近日志：'
+  if (Test-Path -LiteralPath $errFile) { Get-Content -LiteralPath $errFile -Tail 30 }
+  if (Test-Path -LiteralPath $logFile) { Get-Content -LiteralPath $logFile -Tail 30 }
+  throw ('umbra-node 已退出，退出码 ' + $proc.ExitCode)
+}
+Write-Host ('umbra-node 已在后台启动 (PID ' + $proc.Id + ')')
+Write-Host ('日志：' + $logFile + ' / ' + $errFile)
+Write-Host ('停止：Stop-Process -Id ' + $proc.Id + ' -Force')
+`;
+}
+
+export function nodeEnrollUserCmd(
+  platform: Exclude<Platform, "docker">,
+  arch: Arch,
+  nodeID: string,
+  token: string,
+  server?: string,
+  caPem?: string,
+  hideNodeToken = false,
+) {
+  if (platform === "windows") {
+    return nodeEnrollWindowsUserCmd(nodeID, token, server, arch, caPem, hideNodeToken);
+  }
+  if (platform === "darwin") {
+    return nodeEnrollDarwinUserCmd(nodeID, token, server, arch, caPem, hideNodeToken);
+  }
+  return nodeEnrollLinuxUserCmd(nodeID, token, server, arch, caPem, hideNodeToken);
 }
 
 // Callers without platform metadata receive the Linux systemd command.

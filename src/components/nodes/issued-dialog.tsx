@@ -17,6 +17,7 @@ import { caDownloadURL, listNodes } from "@/lib/umbra/api";
 import {
   nodeEnrollDockerCmd,
   nodeEnrollServiceCmd,
+  nodeEnrollUserCmd,
   type Arch,
   type Platform,
 } from "@/lib/umbra/units";
@@ -27,6 +28,7 @@ export type Issued = {
   os: Platform;
   arch: Arch;
   installCmd?: string;
+  userCmd?: string;
   dockerCmd?: string;
   listen?: string;
   caPem?: string;
@@ -57,15 +59,17 @@ export function IssuedDialog({ issued, onClose }: { issued: Issued | null; onClo
   );
 }
 
-function defaultEnrollKind(os: Platform): "docker" | "bin" {
-  return os === "darwin" || os === "windows" ? "bin" : "docker";
+type EnrollKind = "docker" | "user" | "bin";
+
+function defaultEnrollKind(os: Platform): EnrollKind {
+  return os === "darwin" || os === "windows" ? "user" : "docker";
 }
 
 function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }) {
   const { t } = useI18n();
   const liveNodes = useQuery({ queryKey: ["umbra", "nodes"], queryFn: listNodes });
   const online = liveNodes.data?.find((node) => node.id === issued.id)?.status === "online";
-  const [kind, setKind] = useState<"docker" | "bin">(defaultEnrollKind(issued.os));
+  const [kind, setKind] = useState<EnrollKind>(defaultEnrollKind(issued.os));
   const [fetchedPem, setFetchedPem] = useState(issued.caPem ?? "");
   useEffect(() => {
     if (issued.caPem) return;
@@ -86,6 +90,18 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
       ? issued.dockerCmd
       : nodeEnrollDockerCmd(issued.id, issued.token, server, pem || undefined, issued.hideNodeToken);
   const servicePlatform = issued.os === "docker" ? "linux" : issued.os;
+  const userCmd =
+    issued.userCmd && (issued.userCmd.includes("BEGIN CERTIFICATE") || !pem)
+      ? issued.userCmd
+      : nodeEnrollUserCmd(
+          servicePlatform,
+          issued.arch,
+          issued.id,
+          issued.token,
+          server,
+          pem || undefined,
+          issued.hideNodeToken,
+        );
   const binCmd = nodeEnrollServiceCmd(
     servicePlatform,
     issued.arch,
@@ -95,7 +111,7 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
     pem || undefined,
     issued.hideNodeToken,
   );
-  const cmd = (kind === "docker" ? dockerCmd : binCmd).trim();
+  const cmd = (kind === "docker" ? dockerCmd : kind === "user" ? userCmd : binCmd).trim();
   const hasCA = cmd.includes("BEGIN CERTIFICATE");
 
   return (
@@ -125,14 +141,14 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
       <div
         role="tablist"
         aria-label={t("nodes.installKind")}
-        className="mt-1 flex rounded-md bg-paper-2 p-0.5 shadow-border"
+        className="mt-1 grid grid-cols-1 gap-0.5 rounded-md bg-paper-2 p-0.5 shadow-border sm:grid-cols-3"
       >
         <button
           type="button"
           role="tab"
           aria-selected={kind === "docker"}
-          className={`h-9 flex-1 rounded-sm px-2.5 text-sm font-medium ${
-            kind === "docker" ? "bg-paper text-ink" : "text-stone hover:text-ink"
+          className={`h-9 rounded-sm px-2.5 text-sm font-medium whitespace-nowrap ${
+            kind === "docker" ? "bg-paper text-ink shadow-xs" : "text-stone hover:text-ink"
           }`}
           onClick={() => setKind("docker")}
         >
@@ -141,9 +157,20 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
         <button
           type="button"
           role="tab"
+          aria-selected={kind === "user"}
+          className={`h-9 rounded-sm px-2.5 text-sm font-medium whitespace-nowrap ${
+            kind === "user" ? "bg-paper text-ink shadow-xs" : "text-stone hover:text-ink"
+          }`}
+          onClick={() => setKind("user")}
+        >
+          {t("nodes.userMode")}
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={kind === "bin"}
-          className={`h-9 flex-1 rounded-sm px-2.5 text-sm font-medium ${
-            kind === "bin" ? "bg-paper text-ink" : "text-stone hover:text-ink"
+          className={`h-9 rounded-sm px-2.5 text-sm font-medium whitespace-nowrap ${
+            kind === "bin" ? "bg-paper text-ink shadow-xs" : "text-stone hover:text-ink"
           }`}
           onClick={() => setKind("bin")}
         >
@@ -152,13 +179,19 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
       </div>
       <div className="mt-3 rounded-md bg-paper-2 p-4 shadow-border">
         <p className="text-sm font-medium text-ink">
-          {kind === "docker" ? t("nodes.dockerReady") : t("nodes.binaryReady")}
+          {kind === "docker"
+            ? t("nodes.dockerReady")
+            : kind === "user"
+              ? t("nodes.userReady")
+              : t("nodes.binaryReady")}
         </p>
         <p className="mt-1 text-xs leading-relaxed text-stone">
           {hasCA
             ? kind === "docker"
               ? t("nodes.dockerHasCa")
-              : t("nodes.binaryHasCa")
+              : kind === "user"
+                ? t("nodes.userHasCa")
+                : t("nodes.binaryHasCa")
             : t("nodes.missingCa")}
         </p>
         <p className="mt-1 text-xs leading-relaxed text-stone">{t("nodes.instanceNote")}</p>
@@ -186,9 +219,13 @@ function IssuedBody({ issued, onClose }: { issued: Issued; onClose: () => void }
       <p className="mt-2 text-xs leading-relaxed text-stone">
         {kind === "docker"
           ? t("nodes.dockerNote")
-          : issued.os === "windows"
-            ? t("nodes.windowsNote")
-            : t("nodes.unixNote")}
+          : kind === "user"
+            ? issued.os === "windows"
+              ? t("nodes.userWindowsNote")
+              : t("nodes.userUnixNote")
+            : issued.os === "windows"
+              ? t("nodes.windowsNote")
+              : t("nodes.unixNote")}
       </p>
       <div className="mt-4 flex flex-wrap justify-end gap-2">
         {!hasCA ? (

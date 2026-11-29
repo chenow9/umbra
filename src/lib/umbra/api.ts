@@ -265,6 +265,7 @@ export function createNode({
     expiresAt?: string;
     neverExpire?: boolean;
     installCmd?: string;
+    userCmd?: string;
     dockerCmd?: string;
     listen?: string;
     caURL?: string;
@@ -287,6 +288,7 @@ export function rotateNodeToken({ data }: { data: { id: string; neverExpire?: bo
     expiresAt?: string;
     neverExpire?: boolean;
     installCmd?: string;
+    userCmd?: string;
     dockerCmd?: string;
     listen?: string;
     caPem?: string;
